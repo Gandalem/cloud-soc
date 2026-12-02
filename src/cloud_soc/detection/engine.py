@@ -350,6 +350,7 @@ def _detect_threshold(
     events: list[dict[str, Any]],
     rule: dict[str, Any],
     *, runtime: dict | None = None, _single_event: bool = False, _observation=None,
+    _accept_match=None,
 ) -> list[dict[str, Any]]:
     """
     특정 Rule 하나를 이벤트 목록에 적용한다.
@@ -517,6 +518,9 @@ def _detect_threshold(
                     seconds=cooldown_seconds
                 ):
                     continue
+
+            if _accept_match is not None and not _accept_match(state_key, timestamp):
+                continue
 
             # ------------------------------------------------
             # DETECTED

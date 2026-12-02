@@ -120,6 +120,46 @@
     root.innerHTML = markup(window.location.pathname, window.location.hash);
     permissions();
     syncTheme();
+    const navIcons = {
+      'index.html': 'LayoutDashboard', 'dashboard.html': 'SlidersHorizontal',
+      'logs.html': 'ScrollText', 'cases.html': 'ShieldAlert',
+      'devices.html': 'Monitor', 'agents.html': 'Package',
+      'agents.html#keys': 'KeyRound', 'agent-status.html': 'Activity',
+      'settings-slack.html': 'BellRing', 'settings-rules.html': 'FileCode2'
+    };
+    if (window.CloudSOCVisuals?.icon) {
+      for (const link of root.querySelectorAll('.nav-item')) {
+        const href = link.getAttribute('href'), labelText = link.textContent;
+        link.title = labelText;
+        const span = document.createElement('span');
+        span.className = 'nav-label';
+        span.textContent = labelText;
+        link.replaceChildren(window.CloudSOCVisuals.icon(navIcons[href] || 'Circle', 16), span);
+      }
+    }
+    const footer = root.querySelector('.sidebar-footer');
+    if (footer) {
+      const collapseBtn = document.createElement('button');
+      collapseBtn.type = 'button';
+      collapseBtn.className = 'shell-collapse-btn';
+      const syncCollapse = () => {
+        const collapsed = document.body.classList.contains('sidebar-collapsed');
+        collapseBtn.setAttribute('aria-pressed', String(collapsed));
+        collapseBtn.setAttribute('aria-label', collapsed ? '사이드바 펼치기' : '사이드바 접기');
+        collapseBtn.replaceChildren();
+        if (window.CloudSOCVisuals?.icon) {
+          collapseBtn.append(window.CloudSOCVisuals.icon(collapsed ? 'PanelLeftOpen' : 'PanelLeftClose', 15));
+        }
+        if (!collapsed) collapseBtn.append(document.createTextNode('사이드바 접기'));
+      };
+      collapseBtn.addEventListener('click', () => {
+        document.body.classList.toggle('sidebar-collapsed');
+        syncCollapse();
+        window.dispatchEvent(new Event('resize'));
+      });
+      syncCollapse();
+      footer.append(collapseBtn);
+    }
     root.querySelector('#portal-theme-toggle').addEventListener('click', () => {
       window.CloudSOCTheme?.set(window.CloudSOCTheme.get() === 'dark' ? 'light' : 'dark');
     });
@@ -156,7 +196,7 @@
       }
     }
   });
-  const statusTimer = setInterval(status, 30000);
+  const statusTimer = setInterval(() => { if (!document.hidden) status(); }, 30000);
   window.addEventListener('pagehide', () => {clearInterval(statusTimer); statusGeneration++; statusController?.abort();});
   window.addEventListener("hashchange", refresh);
 })();

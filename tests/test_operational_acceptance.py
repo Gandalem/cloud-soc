@@ -13,6 +13,7 @@ from cloud_soc.detection.telemetry import runtime_manifest
 from cloud_soc.detection.worker import approved_rules
 from cloud_soc.main import build_security_alert
 from cloud_soc.processing.contract import normalize, NORMALIZED, RECORDS, STATUS
+from elastic_fakes import serve_mget_from_get
 
 
 @pytest.fixture
@@ -53,6 +54,7 @@ def pipeline():
         return {'_source': deepcopy(value), 'found': True}
 
     client.get.side_effect = get
+    serve_mget_from_get(client)
     options = {'alert_id': 'selected-alert', 'organization': 'team-a', 'rule_id': 'AUTH-001',
                'since': since.isoformat(), 'raw_indices': ['soc-host-raw-acceptance'], 'now': now}
     return client, docs, options

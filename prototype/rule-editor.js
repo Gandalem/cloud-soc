@@ -13,8 +13,8 @@
   const clone=d=>JSON.parse(JSON.stringify(d));
   const node=(tag,text)=>{const n=document.createElement(tag);if(text!==undefined)n.textContent=text;return n;};
   const option=(value,label)=>{const n=node('option',label);n.value=value;return n;};
-  async function api(path='',body,signal){const response=await fetch(base+path,body===undefined?{cache:'no-store',signal}:{method:'POST',signal,headers:{'Content-Type':'application/json','X-Cloud-SOC':'portal'},body:JSON.stringify(body)});
-    const result=await response.json();if(!response.ok)throw new Error(errors[result.code]||'요청을 처리하지 못했습니다. 입력과 권한을 확인하세요.');return result;}
+  async function api(path='',body,signal){const doFetch=body===undefined&&window.CloudSOCLive?.dedupFetch?window.CloudSOCLive.dedupFetch:fetch;const response=await doFetch(base+path,body===undefined?{credentials:'same-origin',cache:'no-store',signal}:{method:'POST',credentials:'same-origin',signal,headers:{'Content-Type':'application/json','X-Cloud-SOC':'portal'},body:JSON.stringify(body)});
+    const result=await response.json();if(!response.ok){const err=new Error(errors[result.code]||'요청을 처리하지 못했습니다. 입력과 권한을 확인하세요.');err.status=response.status;throw err;}return result;}
   async function run(action){if(busy)return;busy=true;try{await action();}catch(e){$('rule-result').textContent=e.message;}finally{busy=false;}}
   function options(id,values,current){$(id).replaceChildren(...values.map(([v,l])=>option(v,l)));if(current!==undefined)$(id).value=current;}
   function sourceChange(conditions=[],groups=[]){const c=data.capabilities,source=$('rule-source').value,s=c.sources[source];
@@ -57,9 +57,10 @@
   function render(){const search=$('rule-search').value.toLowerCase(),org=$('rule-filter-org').value,filter=$('rule-filter-state').value;
     const rows=data.rules.filter(r=>(!org||r.organization===org)&&(!filter||r.status===filter||r.runtime_state===filter)&&(!search||[r.definition.name,r.definition.key,r.summary,JSON.stringify(r.definition.conditions)].join(' ').toLowerCase().includes(search)));
     window.CloudSOCLive.children($('rule-list'),rows.map(r=>{const card=node('article');card.className='rule-card';card.dataset.liveKey=r.id;const button=node('button','상세 보기');button.type='button';button.addEventListener('click',()=>run(async()=>show(await api('/'+r.id))));card.append(node('h3',r.definition.name),node('p',r.summary),node('p',r.organization+' · '+state(r)),button);return card;}));if(!rows.length)$('rule-list').append(node('p','등록된 규칙이 없습니다.'));}
-  const live=window.CloudSOCLive.create({host:$('rule-result').parentElement,interval:10000,enabled:()=>!busy,
+  const live=window.CloudSOCLive.create({host:$('rule-result').parentElement,interval:window.CloudSOCLive?.intervals?.rules||10000,enabled:()=>!busy,
     load:async signal=>{const listing=await api('',undefined,signal);const row=selected&&listing.rules.find(r=>r.id===selected.id);return {listing,detail:row?await api('/'+row.id,undefined,signal):null};},
-    apply:({listing,detail})=>{data=listing;render();if(selected){if(detail)show(detail);else{$('rule-detail').hidden=true;selected=null;}}},
+    apply:({listing,detail})=>{data=listing;render();if(selected){if(detail)show(detail);else{$('rule-detail').hidden=true;selected=null;}}return {empty:!listing.rules.length};},
+    onAuthLoss:status=>{data=null;selected=null;$('rule-list').replaceChildren();$('rule-detail').hidden=true;$('rule-result').textContent=status===401?'세션이 만료되어 이전 조직 규칙 목록을 초기화했습니다.':'규칙 조회 권한이 없습니다.';},
     onError:()=>{$('rule-result').textContent='상태 갱신 실패 · 작성 중인 내용과 마지막 조회는 유지됩니다.';}});
   function refresh(){return live.refresh(true);}
   function copy(d){const value=clone(d);value.key='CUSTOM-'+crypto.randomUUID().slice(0,8).toUpperCase();value.name+=' 복사';return value;}

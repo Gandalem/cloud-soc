@@ -57,7 +57,8 @@
     return [...sources];
   }
   async function query(path,options={}) {
-    const response=await fetch(path,{credentials:'same-origin',cache:'no-store',...options});
+    const doFetch=(!options.method||options.method==='GET')&&window.CloudSOCLive?.dedupFetch?window.CloudSOCLive.dedupFetch:fetch;
+    const response=await doFetch(path,{credentials:'same-origin',cache:'no-store',...options});
     let body;try{body=await response.json();}catch{throw Object.assign(new Error('서버 응답을 읽지 못했습니다.'),{status:response.status});}
     if(!response.ok)throw Object.assign(new Error(body.error||'데이터를 조회하지 못했습니다.'),{status:response.status});return body;
   }
@@ -89,11 +90,31 @@
   function table(box,headers,rows){if(!rows.length){empty(box,'조회 범위에 표시할 기록이 0건입니다.');return;}const scroll=node('div',undefined,'dash-table-scroll');scroll.tabIndex=0;scroll.setAttribute('aria-label',headers.join(' · '));const t=node('table'),head=node('tr');headers.forEach(h=>head.append(node('th',h)));const thead=node('thead');thead.append(head);t.append(thead);const body=node('tbody');rows.forEach(cells=>{const tr=node('tr');cells.forEach(v=>{const td=node('td');td.append(typeof v==='object'&&v?.nodeType?v:document.createTextNode(String(v??'미관측')));tr.append(td);});body.append(tr);});t.append(body);scroll.append(t);box.append(scroll);}
   function kpi(box,title,value,caption){const card=node('div',undefined,'dash-kpi');card.append(node('p',title),node('strong',number(value)?value.toLocaleString('ko-KR'):'미확인'),node('span',caption));box.append(card);}
   function section(box,part){if(part?.state==='ok')return true;empty(box,part?.state==='no_index'?'데이터 미수집 · 저장된 인덱스가 없습니다.':'조회 실패·권한·측정 상태 확인 불가');return false;}
-  function series(box,part,chartType){
+  let queuedVisuals=[];
+  function flushVisuals(root){
+    const tasks=queuedVisuals;queuedVisuals=[];
+    for(const task of tasks){
+      const el=root?.querySelector?.('[data-live-key="'+task.key+'"]')||task.fallback;
+      if(el&&el.isConnected)task.run(el);
+    }
+  }
+  function series(box,part,chartType,widgetId='series'){
     if(!section(box,part))return;
     if(!number(part.count)||!Array.isArray(part.buckets)||part.buckets.length>1000||part.buckets.some(b=>!number(b.count)||!Number.isFinite(Date.parse(b.time)))){failure(box);return;}
     const rows=part.buckets;if(!rows.length){empty(box,'조회 기간에 집계 구간이 없습니다.');return;}
     const max=Math.max(1,...rows.map(r=>r.count));box.append(node('p','기간 합계 '+part.count.toLocaleString('ko-KR')+'건 · '+rows.length+'개 구간','dash-chart-total'));
+    if(window.CloudSOCVisuals?.renderSeries&&window.echarts){
+      const canvas=node('div',undefined,'soc-echart-box');
+      const liveKey='w-series-'+widgetId;
+      canvas.dataset.liveKey=liveKey;
+      canvas.setAttribute('data-live-preserve','canvas');
+      canvas.setAttribute('role','img');canvas.setAttribute('aria-label','시간별 문서 수 '+part.count+'건');
+      box.append(canvas);
+      const run=el=>window.CloudSOCVisuals.renderSeries(el,rows,{type:chartType==='heatmap'?'heatmap':chartType==='bar'?'bar':'line'});
+      queuedVisuals.push({key:liveKey,fallback:canvas,run});
+      queueMicrotask(()=>{if(canvas.isConnected)run(canvas);});
+      return;
+    }
     const chart=svg('svg',{viewBox:'0 0 600 160',role:'img','aria-label':'시간별 문서 수 '+part.count+'건',class:'dash-chart'});
     if(chartType==='heatmap'){
       rows.forEach((r,i)=>{const c=svg('rect',{x:(i%24)*25,y:Math.floor(i/24)*12,width:22,height:9,rx:2,opacity:0.12+r.count/max*0.88,class:'heat-cell'});c.append(svg('title'));c.firstChild.textContent=time(r.time)+' · '+r.count+'건';chart.append(c);});
@@ -115,6 +136,14 @@
     const palette=['#4386e7','#25b5aa','#e3ab39','#9d75e8','#e76d85','#8096b1'],hidden=new Set();
     const graph=node('div',undefined,'builder-parts'),legend=node('div',undefined,'builder-legend');
     function draw(){graph.replaceChildren();const visible=rows.filter((_,i)=>!hidden.has(i)),sum=visible.reduce((n,r)=>n+r.count,0);if(!sum){empty(graph,'표시할 계열을 선택하세요.');return;}
+      if(window.CloudSOCVisuals?.renderBreakdown&&window.echarts){
+        const canvas=node('div',undefined,'soc-echart-box soc-echart-sm');
+        canvas.setAttribute('role','img');canvas.setAttribute('aria-label',visible.map(r=>r.title+' '+r.count+'건').join(', '));
+        graph.append(canvas);
+        const activeCols=visible.map(r=>palette[rows.indexOf(r)%6]);
+        queueMicrotask(()=>{if(canvas.isConnected)window.CloudSOCVisuals.renderBreakdown(canvas,visible,{type:chartType==='donut'?'donut':'bar',colors:activeCols});});
+        return;
+      }
       const s=svg('svg',{viewBox:chartType==='donut'?'0 0 160 160':'0 0 600 '+(chartType==='stacked'?40:Math.max(40,visible.length*32)),role:'img','aria-label':visible.map(r=>r.title+' '+r.count+'건').join(', '),class:chartType==='donut'?'dash-ring':'builder-bar-chart'});let offset=0;
       visible.forEach(r=>{const i=rows.indexOf(r),fraction=r.count/sum,c=chartType==='donut'?svg('circle',{cx:80,cy:80,r:56,stroke:palette[i%6],'stroke-dasharray':fraction*352+' '+(352-fraction*352),'stroke-dashoffset':-offset,transform:'rotate(-90 80 80)'}):svg('rect',{x:chartType==='stacked'?offset:0,y:chartType==='stacked'?5:visible.indexOf(r)*32,width:chartType==='stacked'?fraction*600:r.count/Math.max(1,...visible.map(p=>p.count))*600,height:24,fill:palette[i%6],rx:3});c.append(svg('title'));c.firstChild.textContent=r.title+' · '+r.count+'건';s.append(c);offset+=fraction*(chartType==='donut'?352:600);});if(chartType==='donut'){const label=svg('text',{x:80,y:88});label.textContent=sum.toLocaleString('ko-KR');s.append(label);}graph.append(s);}
     rows.forEach((r,i)=>{const button=node('button',r.title+' · '+r.count.toLocaleString('ko-KR')+'건');button.type='button';button.setAttribute('aria-pressed','true');button.addEventListener('click',()=>{hidden.has(i)?hidden.delete(i):hidden.add(i);button.setAttribute('aria-pressed',String(!hidden.has(i)));draw();});legend.append(button);});box.append(graph,legend);draw();
@@ -138,7 +167,7 @@
     box.append(node('p',['cases','agents'].includes(meta.source)?'현재 상태 · 조회 기간과 별도':w.type==='pipeline'?'현재 상태':periodLabel+' · KST','dash-subtitle'));
     if(meta.renderer==='overview'){const g=node('div',undefined,'dash-overview');kpi(g,'저장된 경보',s.alerts?.state==='ok'?s.alerts.count:null,'선택 기간 전체');kpi(g,'수신 로그',s.intake?.state==='ok'?s.intake.count:null,'선택 기간 전체');kpi(g,'미종결 사건',extras.cases?.body?.counts?.total,'현재 전체 집계');box.append(g);return;}
     if(meta.renderer==='kpi'){if(w.type==='case-count')kpi(box,config.title,data.counts?.total,'현재 미종결 사건 전체');else{const part=s[w.type==='security-mall-count'?'security_mall':w.type==='alert-count'?'alerts':'intake'];if(section(box,part))kpi(box,config.title,part.count,'선택 기간 전체 집계');}return;}
-    if(meta.renderer==='series'){series(box,s[w.type==='intake'?'intake':w.type==='processing'?'processing':'alerts'],config.chart);return;}
+    if(meta.renderer==='series'){series(box,s[w.type==='intake'?'intake':w.type==='processing'?'processing':'alerts'],config.chart,w.id||w.type);return;}
     if(meta.renderer==='status'){const state=s.pipeline?.coverage?.state||'unknown';box.append(node('p',({observed:'최근 분석 보고 확인',blocked:'분석 중단',delayed:'분석 지연',catching_up:'대기 로그 처리 중',warning:'일부 위험 평가 미완료',not_started:'분석 미실행'}[state]||'상태 미확인'),'dash-status'));table(box,['서비스','상태','마지막 성공'],['normalizer','detector'].map(k=>{const row=k==='normalizer'?s.pipeline:s.pipeline?.detector;return [k==='normalizer'?'정규화':'탐지',row?.state||'미확인',time(row?.last_success)];}));return;}
     if(meta.source==='agents'){if(!Array.isArray(data.agents)){failure(box);return;}table(box,['호스트','수집기','마지막 수신 (KST)','수신 활동'],data.agents.slice(0,limit).map(r=>[r.host_name,r.agent_type,time(r.last_received),({recent:'최근 수신',delayed:'수신 지연',silent:'최근 미수신',unknown:'미확인'}[r.status]||'미확인')]));box.append(link('수신 현황','agent-status.html'));return;}
     if(meta.source==='collection'){if(!Array.isArray(data.rows)){failure(box);return;}const labels={normal:'정상 수신',unconfigured:'미설정',error:'오류',delayed:'지연',no_data:'데이터 없음',unknown:'상태 미확인'};table(box,['호스트','수집 항목','상태','마지막 수신 (KST)'],data.rows.slice(0,10).flatMap(r=>['system','web','network'].map(k=>[r.host_name,{system:'시스템·보안',web:'웹',network:'네트워크'}[k],labels[r[k]?.state]||'상태 미확인',time(r[k]?.last_received)])));box.append(node('p','최근 보고한 설치 표본입니다. 데이터 없음은 오프라인이나 안전 판정이 아닙니다.','builder-scope'));return;}
@@ -160,5 +189,5 @@
     if(config.chart==='timeline'||w.type==='alert-timeline'){const list=node('ol',undefined,'builder-timeline');rows.slice(0,limit).forEach(r=>{const li=node('li');li.append(node('time',time(r.timestamp)),link(alertTitle(r),'workbench.html?'+new URLSearchParams({alert:r.id,return_page:'dashboard.html'})),node('span',severity[r.severity]||'미기록'));list.append(li);});if(!rows.length)empty(box,'표시할 경보가 0건입니다.');box.append(list,node('p','서로 다른 경보의 발생 구간 시각 순서이며 공격 인과관계를 추정하지 않습니다.','dash-subtitle'));}
     else table(box,['규칙 ID','경보','서비스','발생 구간 시각 (KST)','계산 위험 등급','상태','관측 건수','조사'],rows.slice(0,limit).map(r=>[r.rule,alertTitle(r),r.service||'미관측',time(r.timestamp),(r.risk_level==='unassessed'?'미평가':severity[r.risk_level]||'미기록'),r.status==='stored'?'저장됨':'미기록',number(r.event_count)?r.event_count:'미기록',link('근거 보기','workbench.html?'+new URLSearchParams({alert:r.id,return_page:'dashboard.html'}))]));
   }
-  window.CloudSOCWidgets={copy,node,time,link,number,compact,place,relocate,plan,load,query,render,chartNames,filteredAlerts,filteredLogs,alertTitle,parts,mergeResults};
+  window.CloudSOCWidgets={copy,node,time,link,number,compact,place,relocate,plan,load,query,render,flushVisuals,chartNames,filteredAlerts,filteredLogs,alertTitle,parts,mergeResults};
 })();

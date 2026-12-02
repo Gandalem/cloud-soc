@@ -121,7 +121,24 @@
   }
   $('history-filter').addEventListener('submit', event => {event.preventDefault(); load(true); pipeline();});
   $('history-next').addEventListener('click', () => load(false));
-  load(true); pipeline();
-  const pipelineTimer = setInterval(pipeline, 30000);
-  window.addEventListener('pagehide', () => {clearInterval(pipelineTimer); pipelineGeneration++; pipelineController?.abort(); generation++;});
+  load(true);
+  if (window.CloudSOCLive?.create) {
+    const statusLive = window.CloudSOCLive.create({
+      host: $('history-pipeline')?.parentElement,
+      interval: window.CloudSOCLive.intervals?.rules || 10000,
+      load: () => pipeline(),
+      apply: () => {},
+      onAuthLoss: status => {
+        records = new Map(); $('history-rows').replaceChildren();
+        $('history-state').textContent = status === 401 ? '세션이 만료되었습니다. 이전 조직 이력을 초기화했습니다.' : '이력 조회 권한이 없습니다.';
+      },
+      onError: () => {},
+    });
+    statusLive.start();
+    window.addEventListener('pagehide', () => { pipelineGeneration++; pipelineController?.abort(); generation++; });
+  } else {
+    pipeline();
+    const pipelineTimer = setInterval(() => { if (!document.hidden) pipeline(); }, 10000);
+    window.addEventListener('pagehide', () => {clearInterval(pipelineTimer); pipelineGeneration++; pipelineController?.abort(); generation++;});
+  }
 })();

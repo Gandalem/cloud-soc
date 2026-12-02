@@ -4,7 +4,7 @@ import unittest
 
 from cloud_soc.portal.security_detail import DETAIL_FIELDS, security_detail, number, guid
 from cloud_soc.portal.log_query import LogReader
-from test_log_query import client, FIXTURE
+from test_log_query import client, direct_mget, FIXTURE
 
 
 def windows(code="4625", *, sysmon=False, **data):
@@ -123,13 +123,13 @@ class SecurityDetailTests(unittest.TestCase):
         self.assertIn("no_process_or_file_attribution", result["limitations"])
 
     def test_detail_api_allowlist_and_reference_are_preserved(self):
-        es = client()
-        es.get.return_value = {**FIXTURE, "_source": windows("4625", TargetUserName="target", LogonType="10")}
+        es = direct_mget(client(), {**FIXTURE, "_source": windows("4625", TargetUserName="target", LogonType="10")})
         reader = LogReader(es, secret="fixture", principal="fixture")
         response = json.loads(reader.detail([("index", FIXTURE["_index"]), ("id", FIXTURE["_id"])]))
         self.assertEqual(response["security"]["fields"]["target_user"], "target")
         self.assertEqual(response["row"]["reference"]["id"], FIXTURE["_id"])
-        fields = es.get.call_args.kwargs["source_includes"]
+        fields = es.mget.call_args.kwargs["docs"][0]["_source"]
+        es.get.assert_not_called()
         for forbidden in ("message", "winlog.event_data", "event.original", "process.command_line", "winlog.event_data.CommandLine", "winlog.event_data.TaskContent"):
             self.assertNotIn(forbidden, fields)
         self.assertTrue(all("*" not in item for item in DETAIL_FIELDS))

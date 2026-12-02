@@ -142,6 +142,15 @@ def run_once(client, state_path, initial_start, *, now=None, scanner=None, max_p
                         normalized_index, records_index, status_index], separators=(',', ':'))
     client = client.options(request_timeout=15, max_retries=0)
     with closing(sqlite3.connect(state_path, timeout=0)) as db:
+        if (receipt_lag_seconds, overlap_seconds) != (30, 900):
+            tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            if tables.intersection({'runtime', 'review_state', 'early_runtime'}) or (
+                    'config' in tables and 'receipt_policy' not in tables):
+                raise ValueError('Receipt policy changes require separate explicit state')
+            if 'receipt_policy' in tables:
+                saved_policy = db.execute('SELECT lag,overlap FROM receipt_policy WHERE id=1').fetchone()
+                if saved_policy and saved_policy != (receipt_lag_seconds, overlap_seconds):
+                    raise ValueError('Receipt policy changes require separate explicit state')
         db.execute('CREATE TABLE IF NOT EXISTS target_config (id INTEGER PRIMARY KEY CHECK(id=1), scope TEXT NOT NULL)')
         saved_scope = db.execute('SELECT scope FROM target_config WHERE id=1').fetchone()
         if saved_scope and saved_scope[0] != scope:

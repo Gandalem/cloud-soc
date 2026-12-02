@@ -6,7 +6,7 @@ const SocDevices = (() => {
   const purposes = {server:'일반 서버',web:'웹 서버',custom:'직접 선택'};
   const keyStates = {active:'유효 · 마지막 조회 기준',unverified:'서버 조회 전',expired:'만료',revoked:'폐기 완료',missing:'서버에서 찾지 못함',unavailable:'서버 조회 실패'};
   const date = value => value ? new Date(value).toLocaleString('ko-KR') : '기록 없음';
-  const tone = value => ['attention','registration_expired','revocation_pending','expired','missing','unavailable'].includes(value)?'attention':['ended','revoked'].includes(value)?'ended':'neutral';
+  const tone = value => ['received','active'].includes(value)?'ok':['attention','registration_expired','revocation_pending','expired','missing','unavailable'].includes(value)?'attention':['ended','revoked'].includes(value)?'ended':'neutral';
   function stateMarkup(value){return `<span class="device-state-chip" data-tone="${tone(value)}">${escape(states[value]||'상태 미확인')}</span>`;}
   function stateNote(device){
     if(device.state==='ended')return '서버 접근이 차단된 장치입니다. 장치의 프로그램과 미전송 자료는 장치에서 별도로 정리하세요.';
@@ -194,6 +194,19 @@ if (typeof document !== 'undefined') (() => {
   $('#device-prev').addEventListener('click',()=>{state.page--;load();});$('#device-next').addEventListener('click',()=>{state.page++;load();});$('#key-prev').addEventListener('click',()=>{state.keyPage--;keys();});$('#key-next').addEventListener('click',()=>{state.keyPage++;keys();});
   document.querySelectorAll('[data-close]').forEach(button=>button.addEventListener('click',()=>{if(!state.busy)document.getElementById(button.dataset.close).close();}));
   document.querySelectorAll('dialog').forEach(dialog=>dialog.addEventListener('cancel',event=>{if(state.busy)event.preventDefault();}));
-  async function poll(){if(!document.hidden&&!state.busy&&!document.querySelector('dialog[open]'))await load();setTimeout(poll,15000);}
-  load();keys();setTimeout(poll,15000);
+  if(window.CloudSOCLive?.create){
+    const live=window.CloudSOCLive.create({
+      host:document.querySelector('.device-toolbar')||document.querySelector('.page-heading'),
+      interval:window.CloudSOCLive.intervals?.agents||10000,
+      enabled:()=>!state.busy&&!document.querySelector('dialog[open]'),
+      load:async()=>{await load();return {ok:true};},
+      apply:()=>{},
+      onAuthLoss:status=>{state.detail=null;$('#device-rows').replaceChildren();$('#key-rows').replaceChildren();document.querySelectorAll('dialog[open]').forEach(d=>d.close());$('#page-message').hidden=false;$('#page-message').textContent=status===401?'세션이 만료되어 장치·키 목록을 초기화했습니다.':'장치 관리 권한이 없습니다.';},
+      onError:()=>{}
+    });
+    keys();live.start();
+  }else{
+    async function poll(){if(!document.hidden&&!state.busy&&!document.querySelector('dialog[open]'))await load();setTimeout(poll,10000);}
+    load();keys();setTimeout(poll,10000);
+  }
 })();

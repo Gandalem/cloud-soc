@@ -30,9 +30,10 @@
     const missing=state.snapshot?.unidentified_documents||0;$('#unidentified-note').hidden=!missing;$('#unidentified-note').textContent='agent.id가 없는 문서 '+missing+'건은 수집기 목록에서 제외했습니다.';
   }
   const live=window.CloudSOCLive.create({host:document.querySelector('.status-controls'),interval:10000,
-    load:async signal=>{const cursor=state.cursors[state.page];const response=await fetch('/api/agents/status'+(cursor?'?cursor='+encodeURIComponent(cursor):''),{credentials:'same-origin',cache:'no-store',signal});
-      const data=await response.json();if(!response.ok)throw new Error(data.error||'수신 현황 조회 실패');if(!Array.isArray(data.agents)||!data.checked_at||data.basis!=='server_ingestion')throw new Error('잘못된 수신 현황 응답입니다.');return data;},
-    apply:data=>{state.snapshot=data;state.healthy=true;state.displayedPage=state.page;state.cursors.length=state.page+1;if(data.next_cursor)state.cursors.push(data.next_cursor);$('#checked-at').textContent=date(data.checked_at);$('#query-state').textContent='조회 성공 · 수신 기록 기준';$('#status-error').hidden=true;render();},
+    load:async signal=>{const cursor=state.cursors[state.page];const doFetch=window.CloudSOCLive?.dedupFetch||fetch;const response=await doFetch('/api/agents/status'+(cursor?'?cursor='+encodeURIComponent(cursor):''),{credentials:'same-origin',cache:'no-store',signal});
+      const data=await response.json();if(!response.ok){const err=new Error(data.error||'수신 현황 조회 실패');err.status=response.status;throw err;}if(!Array.isArray(data.agents)||!data.checked_at||data.basis!=='server_ingestion')throw new Error('잘못된 수신 현황 응답입니다.');return data;},
+    apply:data=>{state.snapshot=data;state.healthy=true;state.displayedPage=state.page;state.cursors.length=state.page+1;if(data.next_cursor)state.cursors.push(data.next_cursor);$('#checked-at').textContent=date(data.checked_at);$('#query-state').textContent='조회 성공 · 수신 기록 기준';$('#status-error').hidden=true;render();return {empty:data.agents.length===0};},
+    onAuthLoss:status=>{state.snapshot=null;state.healthy=false;render();$('#query-state').textContent=status===401?'세션 만료':'조회 권한 부족';$('#status-error').hidden=false;$('#status-error').textContent=status===401?'세션이 만료되어 이전 조직 수집기 목록을 초기화했습니다.':'수신 현황 조회 권한이 없습니다.';},
     onError:error=>{state.page=state.displayedPage;$('#query-state').textContent='갱신 실패 · 마지막 조회 내용';$('#status-error').hidden=false;$('#status-error').textContent=error.name==='TypeError'?'중앙 서버에 연결하지 못했습니다.':error.message;}});
   $('#status-refresh').addEventListener('click',()=>live.refresh(true));$('#agent-search').addEventListener('input',render);$('#agent-filter').addEventListener('change',render);
   $('#status-previous').addEventListener('click',()=>{if(state.page>0){state.page--;live.refresh(true);}});

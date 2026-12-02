@@ -17,6 +17,7 @@ from cloud_soc.portal.log_contract import field
 from cloud_soc.portal.mall_scope import validate_scope
 from cloud_soc.portal.operations import Operations
 from security_mall_fixtures import mall
+from elastic_fakes import serve_mget_from_get
 from test_integration_security import login
 from test_source_access import HASH
 
@@ -95,6 +96,7 @@ def fake_es(store):
                 'aggregations': {'trend': {'buckets': [{'key_as_string': '2026-10-01T00:00:00Z', 'doc_count': len(rows)}]}}}
     es.indices.resolve_index.side_effect = resolve
     es.get.side_effect = get
+    serve_mget_from_get(es)
     es.search.side_effect = search
     es.count.side_effect = lambda index, query, **_: {'count': len(selected(index, query)), '_shards': {'failed': 0}}
     es.field_caps.return_value = {'fields': {'@timestamp': {'date': {}}, 'event.ingested': {'date': {}}}}

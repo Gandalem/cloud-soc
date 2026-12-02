@@ -4,8 +4,52 @@
   const W=window.CloudSOCWidgets,$=id=>document.getElementById(id);
   if(!W||!$('platform-grid'))return;
   const {copy,node,query}=W;
+  const rawGridNonce=document.currentScript?.nonce||'';
+  const gridStyleNonce=rawGridNonce&&!rawGridNonce.includes('{{')?rawGridNonce:undefined;
   let collection=null,catalog=[],templates=[],selected='legacy',layout=null,baseline=null,editing=false,busy=false,history=[],results={},generation=0,controller,timer,noticeController,noticeTimer,modalAction,configId;
-  let movement=null;
+  let movement=null, gridStack=null, suppressTitleClick=false, syncingGrid=false;
+  function destroyGridStack(){
+    if(gridStack){try{gridStack.destroy(false);}catch{}gridStack=null;}
+    $('platform-grid')?.classList.remove('grid-stack','gs-12');
+  }
+  function attachGridStack(){
+    destroyGridStack();
+    const grid=$('platform-grid');
+    if(!editing||!window.GridStack||!grid||window.innerWidth<=700||!layout?.widgets?.length)return;
+    grid.classList.add('grid-stack');
+    for(const box of grid.querySelectorAll('.builder-widget')){
+      const w=layout.widgets.find(r=>r.id===box.dataset.instance);if(!w)continue;
+      box.classList.add('grid-stack-item');
+      box.setAttribute('gs-id',w.id);box.setAttribute('gs-x',String(w.x));box.setAttribute('gs-y',String(w.y));
+      box.setAttribute('gs-w',String(w.w));box.setAttribute('gs-h',String(w.h));
+      box.setAttribute('gs-min-w','3');box.setAttribute('gs-max-w','12');box.setAttribute('gs-min-h','2');box.setAttribute('gs-max-h','8');
+    }
+    try{
+      gridStack=window.GridStack.init({column:12,cellHeight:92,margin:8,float:false,animate:true,handle:'.builder-title-move',resizable:{handles:'se'},nonce:gridStyleNonce},grid);
+      const sync=nodes=>{
+        if(!editing||busy||syncingGrid||!Array.isArray(nodes)||!nodes.length)return;
+        const snapWidth=val=>[3,6,12].reduce((best,v)=>Math.abs(v-val)<Math.abs(best-val)?v:best,3);
+        let changed=false;
+        const candidate=copy(layout.widgets);
+        const snapUpdates=[];
+        for(const item of nodes){
+          const target=candidate.find(r=>r.id===item.id);
+          if(!target)continue;
+          const nw=snapWidth(item.w),nh=Math.max(2,Math.min(8,Math.round(item.h)));
+          const nx=Math.max(0,Math.min(12-nw,Math.round(item.x))),ny=Math.max(0,Math.min(240,Math.round(item.y)));
+          if(item.el&&(item.x!==nx||item.y!==ny||item.w!==nw||item.h!==nh))snapUpdates.push([item.el,{x:nx,y:ny,w:nw,h:nh}]);
+          if(target.x!==nx||target.y!==ny||target.w!==nw||target.h!==nh){target.x=nx;target.y=ny;target.w=nw;target.h=nh;changed=true;}
+        }
+        if(snapUpdates.length){
+          syncingGrid=true;
+          try{for(const [el,opts] of snapUpdates)gridStack.update(el,opts);}finally{syncingGrid=false;}
+        }
+        if(changed){remember();layout.widgets=candidate.sort((a,b)=>a.y-b.y||a.x-b.x);message('GridStack으로 배치를 변경했습니다. 구성 저장을 누르면 유지됩니다.');}
+      };
+      gridStack.on('dragstart',()=>{suppressTitleClick=true;});
+      gridStack.on('dragstop resizestop',(_event,el)=>{if(el?.gridstackNode)sync(gridStack.engine.nodes);setTimeout(()=>{suppressTitleClick=false;},0);});
+    }catch{destroyGridStack();}
+  }
   const item=()=>selected==='legacy'?collection?.legacy:collection?.dashboards.find(row=>row.id===selected);
   const dirty=()=>editing&&JSON.stringify(layout)!==JSON.stringify(baseline);
   function error(message){$('dashboard-error').textContent=message;$('dashboard-error').hidden=!message;}
@@ -129,7 +173,7 @@
   }
   function titleMovement(handle,w){
     let suppressClick=false;
-    handle.addEventListener('click',()=>{if(suppressClick){suppressClick=false;return;}startClickMove(w.id);});
+    handle.addEventListener('click',()=>{if(suppressClick||suppressTitleClick){suppressClick=false;suppressTitleClick=false;return;}startClickMove(w.id);});
     handle.addEventListener('keydown',event=>{
       if(event.altKey&&['ArrowUp','ArrowDown'].includes(event.key)){
         event.preventDefault();const at=layout.widgets.findIndex(r=>r.id===w.id),target=layout.widgets[at+(event.key==='ArrowUp'?-1:1)];
@@ -137,7 +181,7 @@
       }
     });
     handle.addEventListener('pointerdown',event=>{
-      if(!editing||busy||event.button!==0||!event.isPrimary||window.innerWidth<=700)return;
+      if(gridStack||!editing||busy||event.button!==0||!event.isPrimary||window.innerWidth<=700)return;
       clearMovement();event.preventDefault();
       const box=handle.closest('.builder-widget'),rect=box.getBoundingClientRect(),start={x:event.clientX,y:event.clientY};
       const session={id:w.id,mode:'drag',active:false,candidate:null,point:start,offset:{x:start.x-rect.left,y:start.y-rect.top}};movement=session;
@@ -170,7 +214,7 @@
   }
   function resizeMovement(handle,w){
     handle.addEventListener('pointerdown',event=>{
-      if(!editing||busy||event.button!==0||window.innerWidth<=700)return;
+      if(gridStack||!editing||busy||event.button!==0||window.innerWidth<=700)return;
       clearMovement();event.preventDefault();
       const start={x:event.clientX,y:event.clientY},rect=$('platform-grid').getBoundingClientRect(),column=(rect.width+16)/12;
       const session={id:w.id,mode:'resize',candidate:null};movement=session;$('dashboard-movebar').hidden=false;
@@ -197,13 +241,14 @@
     resize.addEventListener('keydown',event=>{if(event.key==='Enter'||event.key===' '){event.preventDefault();clearMovement();configure(w.id);}});
     box.append(actions,resize);resizeMovement(resize,w);
   }
-  function render(){if(!layout||!collection)return;clearMovement();
+  function render(){if(!layout||!collection)return;clearMovement();destroyGridStack();
     $('dashboard-title').textContent=layout.name;$('dashboard-description').textContent=editing?'변경사항을 미리 보는 중입니다. 저장하면 다시 로그인해도 유지됩니다.':selected==='legacy'?'기존 개인 설정을 보존한 화면입니다. 편집은 복사본에서 시작합니다.':'이 계정의 개인 관제 화면 · 위젯별 기간과 데이터 범위를 확인하세요.';
     controls();renderList();library();const grid=$('platform-grid');grid.replaceChildren();grid.classList.toggle('editing',editing);
     layout.widgets.forEach((w,index)=>{const meta=catalog.find(m=>m.type===w.type),box=node('section',undefined,'dash-widget builder-widget span-'+w.w+' column-'+w.x+' row-'+w.y+' height-'+w.h+' accent-'+w.config.color);box.dataset.instance=w.id;box.dataset.type=w.type;box.tabIndex=0;box.append(node('h2',w.config.title));
       const content=node('div',undefined,'builder-widget-content'),key=meta?.source+(meta&&['operations','logs','notices','web','cloud','geo','accounts','evaluation','cloud-alerts'].includes(meta.source)?':'+(w.config.period||layout.period):'');
       W.render(content,w,meta,results[key]||{loading:true},{cases:results.cases,period:layout.period});box.append(content);if(editing)widgetTools(box,w,index);grid.append(box);
     });
+    if(editing)attachGridStack();
     if(!layout.widgets.length){const blank=node('div',undefined,'builder-blank');blank.append(node('h2','나만의 관제 화면을 구성하세요'),node('p','위젯 찾기에서 필요한 정보를 추가하거나 기본 템플릿으로 시작할 수 있습니다.'));const b=node('button','위젯 찾기','dash-primary');b.type='button';b.addEventListener('click',()=>setPanel('library'));blank.append(b);grid.append(blank);}
     const coverage=results.status?.body?.coverage,state=coverage?.state,warning=$('dashboard-coverage');
     const initialWarnings={initial_notice_failed:'초기 탐지 통지 처리에 실패했습니다.',initial_notice_reconciliation_required:'초기 통지와 최종 근거의 연결을 다시 확인해야 합니다.',initial_notice_pending:'초기 통지의 조회·전달 또는 최종 연결이 아직 완료되지 않았습니다.',initial_notice_unconfirmed:'초기 통지 상태를 확인하지 못했습니다.'};
@@ -219,20 +264,26 @@
     document.querySelectorAll('#platform-grid [data-instance]').forEach(box=>{
       const w=layout.widgets.find(w=>w.id===box.dataset.instance),meta=w&&catalog.find(m=>m.type===w.type);if(!w)return;
       const key=meta?.source+(meta&&['operations','logs','notices','web','cloud','geo','accounts','evaluation','cloud-alerts'].includes(meta.source)?':'+(w.config.period||layout.period):'');
-      if(window.CloudSOCInsights?.handles(meta)){window.CloudSOCInsights.render(box.querySelector('.builder-widget-content'),w,meta,results[key]||{loading:true},{cases:results.cases,period:layout.period});return;}
+      const target=box.querySelector('.builder-widget-content');
+      if(window.CloudSOCInsights?.handles(meta)){window.CloudSOCInsights.render(target,w,meta,results[key]||{loading:true},{cases:results.cases,period:layout.period});return;}
       const fresh=node('div');W.render(fresh,w,meta,results[key]||{loading:true},{cases:results.cases,period:layout.period});
-      window.CloudSOCLive.children(box.querySelector('.builder-widget-content'),fresh.childNodes);
+      window.CloudSOCLive.children(target,fresh.childNodes);
+      W.flushVisuals?.(target);
     });
     const status=results.status?.body,processing=window.CloudSOCProcessing?.view(status);
     for(const [id,key] of [['dashboard-realtime','realtime'],['dashboard-backlog','historical']])if($(id)){$(id).hidden=!processing;$(id).textContent=processing?.[key]||'';}
     const state=status?.realtime_coverage?.state||status?.coverage?.state;
     $('dashboard-coverage').hidden=state==='observed';$('dashboard-coverage').textContent=state==='not_started'?'적용된 탐지 규칙이 없습니다.':'분석 상태·지연을 확인하세요. 경보 0건이 안전을 뜻하지 않습니다.';
   }
-  const live=window.CloudSOCLive.create({host:$('dashboard-updated').parentElement,interval:10000,timeout:45000,
+  const live=window.CloudSOCLive.create({host:$('dashboard-updated').parentElement,interval:window.CloudSOCLive?.intervals?.kpi||5000,timeout:45000,
     enabled:()=>!!collection&&!editing&&!busy&&$('dashboard-auto').checked,
     load:signal=>W.load(W.plan(layout,catalog),signal),
     apply:(fresh,{manual})=>{
       if(!fresh)throw new Error('자료 조회에 실패했습니다.');
+      const authFailure=Object.values(fresh).find(v=>v?.error&&(v.status===401||v.status===403));
+      if(authFailure&&Object.values(fresh).every(v=>v?.error&&(v.status===401||v.status===403))){
+        const err=new Error(authFailure.error);err.status=authFailure.status;throw err;
+      }
       const merged=W.mergeResults(results,fresh);fresh=merged.values;
       let added=0;const staged={};
       for(const [key,value]of Object.entries(fresh)){
@@ -249,7 +300,9 @@
       else{drawData();if(added)pending.offer(added,()=>{for(const [key,value]of Object.entries(staged))results[key]=value;drawData();});}
       if(merged.failed.length){$('dashboard-updated').textContent='일부 자료 갱신 실패';throw new Error('일부 자료 갱신 실패 · 해당 위젯의 마지막 조회 내용은 유지됩니다.');}
       $('dashboard-updated').textContent=W.time(new Date().toISOString())+' · 조회 완료';
-    },onError:e=>error(e.message)});
+    },
+    onAuthLoss:status=>{results={};pending.clear();$('platform-grid').replaceChildren(node('p',status===401?'세션이 만료되어 이전 조직 위젯 데이터를 초기화했습니다. 다시 로그인해 주세요.':'대시보드 조회 권한이 없습니다.','dash-empty'));error(status===401?'세션이 만료되었습니다.':'조회 권한이 없습니다.');},
+    onError:e=>error(e.message)});
   function refresh(){if(!collection||!layout)return;error('');pending.clear();return live.refresh(true);}
   async function initialize(){
     try{const response=await query('/api/dashboards');if(!Array.isArray(response.catalog)||!Array.isArray(response.dashboards))throw new Error('저장 구성 형식을 확인하세요.');collection=response;catalog=response.catalog;templates=response.templates;selected=new URLSearchParams(location.search).get('dashboard')||response.default_id;if(selected!=='legacy'&&!response.dashboards.some(r=>r.id===selected))selected=response.default_id;layout=copy(item().layout);baseline=copy(layout);editing=false;history=[];error('');window.CloudSOCTheme?.adopt(layout.theme);rememberUrl();render();refresh();}catch(e){error('구성을 불러오지 못했습니다. '+e.message);$('dashboard-updated').textContent='구성 조회 실패';}}

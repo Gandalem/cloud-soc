@@ -8,16 +8,19 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
+from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
+sys.path.insert(0, str(ROOT / "tests"))
 from elasticsearch import NotFoundError
 from werkzeug.security import generate_password_hash
 from cloud_soc.portal.app import create_app
 from cloud_soc.portal.log_contract import SOURCE_FIELDS, parse_filters
 from cloud_soc.portal.log_query import LogReader, LogQueryError, bounded_json
 from cloud_soc.portal.security_detail import DETAIL_FIELDS
+from elastic_fakes import mget_reply, serve_mget_from_get
 
 FIXTURE = json.loads((ROOT / "tests/fixtures/log_intake.json").read_text(encoding="utf-8"))["hits"][0]
 
@@ -43,12 +46,20 @@ def client():
     result.open_point_in_time.return_value = {"id": "initial-pit", "_shards": {"failed": 0}}
     result.search.return_value = response()
     result.get.return_value = deepcopy(FIXTURE)
+    # Shared fixture: dependent suites keep describing documents through get().
+    return serve_mget_from_get(result)
+
+
+def direct_mget(result, hit=FIXTURE):
+    """Answer _mget without touching get(), so tests can prove GET is never used."""
+    result.mget.side_effect = None
+    result.mget.return_value = mget_reply(hit)
     return result
 
 
 class ReaderTests(unittest.TestCase):
     def setUp(self):
-        self.client = client()
+        self.client = direct_mget(client())
         self.reader = LogReader(self.client, secret="synthetic-key", principal="admin", clock=lambda: 100)
 
     def state(self):
@@ -174,15 +185,79 @@ class ReaderTests(unittest.TestCase):
         result = json.loads(self.reader.detail([("index", FIXTURE["_index"]), ("id", FIXTURE["_id"])]))
         self.assertEqual(result["row"]["reference"]["id"], FIXTURE["_id"])
         self.assertEqual(result["raw_access"], "restricted")
-        self.assertNotIn("message", self.client.get.call_args.kwargs["source_includes"])
+        self.assertNotIn("message", self.client.mget.call_args.kwargs["docs"][0]["_source"])
+        self.client.get.assert_not_called()
+
+    def test_detail_posts_exact_allowlist_in_single_mget_body(self):
+        self.reader.detail([("index", FIXTURE["_index"]), ("id", FIXTURE["_id"])])
+        self.client.mget.assert_called_once()
+        self.assertEqual(self.client.mget.call_args.kwargs, {
+            "index": FIXTURE["_index"],
+            "docs": [{"_id": FIXTURE["_id"], "_source": list(SOURCE_FIELDS) + list(DETAIL_FIELDS)}]})
+        self.client.get.assert_not_called()
+
+    def test_detail_mget_missing_item_error_and_mismatch_are_not_documents(self):
+        pairs = [("index", FIXTURE["_index"]), ("id", FIXTURE["_id"])]
+        exact = {"_index": FIXTURE["_index"], "_id": FIXTURE["_id"]}
+        cases = [
+            ({"docs": [{**exact, "found": False}]}, 404),
+            ({"docs": [{**exact, "error": {"type": "shard_unavailable", "reason": "SECRET_CANARY"}}]}, 503),
+            ({"docs": []}, 503),
+            ({"docs": mget_reply(FIXTURE)["docs"] * 2}, 503),
+            ({"docs": ["not-a-document"]}, 503),
+            ({"hits": []}, 503),
+            (["not-a-mapping"], 503),
+            (mget_reply({**FIXTURE, "_id": "substituted"}), 503),
+            (mget_reply({**FIXTURE, "_index": "soc-host-raw-substituted"}), 503),
+            ({"docs": [{**exact, "_index": "soc-host-raw-substituted", "found": False}]}, 503),
+            ({"docs": [{**deepcopy(FIXTURE)}]}, 503),
+        ]
+        for reply, status in cases:
+            with self.subTest(reply=reply, status=status):
+                self.client.mget.return_value = reply
+                with self.assertRaises(LogQueryError) as raised:
+                    self.reader.detail(pairs)
+                self.assertEqual(raised.exception.status, status)
+                self.assertNotIn("SECRET_CANARY", str(raised.exception))
+        for error, status in ((NotFoundError("missing", {}, {}), 404), (RuntimeError("SECRET_CANARY"), 503)):
+            with self.subTest(error=type(error).__name__):
+                self.client.mget.side_effect = error
+                with self.assertRaises(LogQueryError) as raised:
+                    self.reader.detail(pairs)
+                self.assertEqual(raised.exception.status, status)
+                self.assertNotIn("SECRET_CANARY", str(raised.exception))
+        self.client.get.assert_not_called()
+
+    def test_detail_accepts_elasticsearch_response_wrapper(self):
+        from types import SimpleNamespace
+        self.client.indices.resolve_index.return_value = SimpleNamespace(
+            body={"indices": [{"name": FIXTURE["_index"]}], "aliases": [], "data_streams": []})
+        self.client.mget.return_value = SimpleNamespace(body=mget_reply(FIXTURE))
+        result = json.loads(self.reader.detail([("index", FIXTURE["_index"]), ("id", FIXTURE["_id"])]))
+        self.assertEqual(result["row"]["reference"], {"index": FIXTURE["_index"], "id": FIXTURE["_id"]})
+
+    def test_detail_alias_and_foreign_organization_are_never_released(self):
+        pairs = [("index", FIXTURE["_index"]), ("id", FIXTURE["_id"])]
+        self.client.indices.resolve_index.return_value = {"indices": [{"name": FIXTURE["_index"]}],
+                                                          "aliases": [{"name": FIXTURE["_index"]}], "data_streams": []}
+        with self.assertRaises(LogQueryError) as raised:
+            self.reader.detail(pairs)
+        self.assertEqual(raised.exception.status, 503)
+        self.client.mget.assert_not_called()
+        self.client.indices.resolve_index.return_value = {"indices": [{"name": FIXTURE["_index"]}], "aliases": [], "data_streams": []}
+        scoped = LogReader(self.client, secret="synthetic-key", principal="admin", clock=lambda: 100, organizations=["foreign"])
+        with self.assertRaises(LogQueryError) as raised:
+            scoped.detail(pairs)
+        self.assertEqual(raised.exception.status, 404)
 
     def test_detail_bad_refs_missing_and_alias_substitution(self):
         with self.assertRaises(LogQueryError) as raised:
             self.reader.detail([("index", "*"), ("id", "1")])
         self.assertEqual(raised.exception.status, 400)
+        self.client.mget.assert_not_called()
         self.client.get.assert_not_called()
         pairs = [("index", FIXTURE["_index"]), ("id", FIXTURE["_id"])]
-        self.client.get.return_value = {**FIXTURE, "_index": "soc-host-raw-substituted"}
+        self.client.mget.return_value = mget_reply({**FIXTURE, "_index": "soc-host-raw-substituted"})
         with self.assertRaises(LogQueryError) as raised:
             self.reader.detail(pairs)
         self.assertEqual(raised.exception.status, 503)
@@ -252,6 +327,91 @@ class APITests(unittest.TestCase):
         self.assertEqual(response.status_code, 503)
         for query in ('index=soc-host-raw-test&id=a&id=b', 'index=soc-host-raw-test&id=a&raw=true'):
             self.assertEqual(self.client.get('/api/logs/detail?' + query, headers=self.auth).status_code, 400)
+
+
+class RealSdkExactSourceTests(unittest.TestCase):
+    """Real elasticsearch-py request building; only the transport is replaced (no network)."""
+
+    def setUp(self):
+        from elastic_transport import ApiResponseMeta, HttpHeaders, NodeConfig
+        from elasticsearch import Elasticsearch
+        self.meta = ApiResponseMeta(200, "1.1", HttpHeaders({"x-elastic-product": "Elasticsearch"}),
+                                    0, NodeConfig("http", "localhost", 9200))
+        self.calls, self.document = [], {**deepcopy(FIXTURE), "found": True}
+        self.es = Elasticsearch("http://localhost:9200")
+        self.addCleanup(self.es.close)
+        patcher = patch.object(self.es.transport, "perform_request", side_effect=self.transport)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.pairs = [("index", FIXTURE["_index"]), ("id", FIXTURE["_id"])]
+
+    def transport(self, method, target, **kwargs):
+        self.calls.append((method, target, deepcopy(kwargs.get("body"))))
+        path = urlsplit(target).path
+        if path.startswith("/_resolve/index/"):
+            return self.meta, {"indices": [{"name": FIXTURE["_index"]}], "aliases": [], "data_streams": []}
+        if path == "/" + FIXTURE["_index"] + "/_mget":
+            return self.meta, {"docs": [deepcopy(self.document)]}
+        raise AssertionError("unexpected Elasticsearch request")
+
+    def assert_single_mget(self, fields):
+        mget = [call for call in self.calls if urlsplit(call[1]).path.endswith("/_mget")]
+        self.assertEqual(len(mget), 1)
+        method, target, body = mget[0]
+        self.assertEqual(method, "POST")
+        self.assertEqual(urlsplit(target).path, "/" + FIXTURE["_index"] + "/_mget")
+        self.assertNotIn("_source", urlsplit(target).query)
+        # ES rejects request lines over 4096 bytes; the allowlist must not travel in the URL.
+        self.assertLess(len(("POST " + target + " HTTP/1.1").encode("utf-8")), 4096)
+        self.assertEqual(body, {"docs": [{"_id": FIXTURE["_id"], "_source": list(fields)}]})
+        # Only exact index resolution may precede the read; no document GET (/_doc, /_source).
+        others = [(m, urlsplit(t).path) for m, t, _ in self.calls if not urlsplit(t).path.endswith("/_mget")]
+        self.assertTrue(others and all(p == "/_resolve/index/" + FIXTURE["_index"] for _, p in others), others)
+
+    def test_log_detail_posts_allowlist_body_without_document_get(self):
+        result = json.loads(LogReader(self.es, secret="synthetic-key", principal="admin").detail(self.pairs))
+        self.assertEqual(result["row"]["reference"], {"index": FIXTURE["_index"], "id": FIXTURE["_id"]})
+        self.assert_single_mget(list(SOURCE_FIELDS) + list(DETAIL_FIELDS))
+
+    def test_protected_source_posts_allowlist_body_and_audits_grant(self):
+        from cloud_soc.portal.log_access import LogPrincipal
+        from cloud_soc.portal.source_access import ProtectedSourceReader, SourceAudit, SOURCE_VIEW_FIELDS
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        audit = SourceAudit(Path(directory.name) / "source-audit.sqlite")
+        principal = LogPrincipal("investigate", "investigator", ("synthetic",), ("synthetic",))
+        reader = ProtectedSourceReader(LogReader(self.es, secret="synthetic-key", principal="investigate"), audit)
+        result = json.loads(reader.read(principal, {"index": FIXTURE["_index"], "id": FIXTURE["_id"],
+                                                    "purpose": "investigation"}))
+        self.assertEqual(result["reference"], {"index": FIXTURE["_index"], "id": FIXTURE["_id"]})
+        self.assert_single_mget(SOURCE_VIEW_FIELDS)
+        with audit.connect() as db:
+            self.assertEqual([row[0] for row in db.execute("SELECT outcome FROM source_access")], ["granted"])
+
+    def test_operations_get_with_fields_posts_allowlist_body(self):
+        from cloud_soc.portal.operations import Operations
+        fields = ["@timestamp", "organization.id"]
+        source = Operations(self.es).get(FIXTURE["_index"], FIXTURE["_id"], fields)
+        self.assertEqual(source, FIXTURE["_source"])
+        self.assert_single_mget(fields)
+
+    def test_missing_keeps_404_and_item_error_keeps_503(self):
+        from cloud_soc.portal.operations import Operations
+        exact = {"_index": FIXTURE["_index"], "_id": FIXTURE["_id"]}
+        self.document = {**exact, "found": False}
+        with self.assertRaises(LogQueryError) as raised:
+            LogReader(self.es, secret="synthetic-key", principal="admin").detail(self.pairs)
+        self.assertEqual(raised.exception.status, 404)
+        self.assertIsNone(Operations(self.es).get(FIXTURE["_index"], FIXTURE["_id"], ["@timestamp"]))
+        self.document = {**exact, "error": {"type": "unavailable_shards_exception", "reason": "SECRET_CANARY"}}
+        with self.assertRaises(LogQueryError) as raised:
+            LogReader(self.es, secret="synthetic-key", principal="admin").detail(self.pairs)
+        self.assertEqual(raised.exception.status, 503)
+        with self.assertRaises(RuntimeError) as failure:
+            Operations(self.es).get(FIXTURE["_index"], FIXTURE["_id"], ["@timestamp"])
+        self.assertNotIsInstance(failure.exception, LogQueryError)
+        self.assertNotIn("SECRET_CANARY", str(failure.exception))
+        self.assertFalse(any("/_doc/" in target for _, target, _ in self.calls))
 
 
 if __name__ == '__main__':

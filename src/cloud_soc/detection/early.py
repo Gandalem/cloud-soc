@@ -26,6 +26,8 @@ MAPPING = {'dynamic': 'strict', '_meta': {'contract': NOTICES}, 'properties': {
     'body': {'type': 'object', 'enabled': False}}}
 OPEN = {'initial', 'verifying', 'delayed'}
 STATES = OPEN | {'confirmed', 'corrected'}
+FINAL_ONLY_REASON = 'immutable_final_alert_without_provisional'
+NOTICE_CAPACITY = 10000
 
 
 def utc(value):
@@ -78,6 +80,7 @@ def emit(db, body, state, *, final_id=None, reason=None):
     stamp = datetime.now(timezone.utc).isoformat()
     body.update(state=state, revision=body.get('revision', 0) + 1, updated_at=stamp,
                 final_alert_id=final_id, reason=reason)
+    body.setdefault('initial_at', stamp)
     if state == 'confirmed':
         body['final_at'] = stamp
     document = {'@timestamp': stamp, 'organization': {'id': body['organization']},
@@ -108,11 +111,14 @@ def flush(client, path):
     return {'early_delivered': delivered, 'early_delivery_pending': pending}
 
 
+def same_cooldown(body, match):
+    return (body['group'] == match['group'] and body['rule_version'] == match['rule_version']
+            and abs((utc(body['window_end']) - utc(match['window_end'])).total_seconds()) < 300)
+
+
 def related(body, match):
     # This is a rule/cooldown episode, never a claim of same SSH session or attacker.
-    return (body['group'] == match['group'] and body['rule_version'] == match['rule_version']
-            and abs((utc(body['window_end']) - utc(match['window_end'])).total_seconds()) < 300
-            and utc(body['window_start']) <= utc(match['window_end'])
+    return (same_cooldown(body, match) and utc(body['window_start']) <= utc(match['window_end'])
             and utc(match['window_start']) <= utc(body['window_end']))
 
 
@@ -183,9 +189,11 @@ def run(client, *, path, rule, identity, start, now, frontier, budget=20000, cap
         notices = [json.loads(row[0]) for row in db.execute('SELECT body FROM early_notices')]
         initial = 0
         for match in proposals(events, rule):
-            if utc(match['window_end']) < frontier or any(related(body, match) for body in notices):
+            if utc(match['window_end']) < frontier or any(
+                    (same_cooldown if body.get('reason') == FINAL_ONLY_REASON else related)(body, match)
+                    for body in notices):
                 continue
-            if len(notices) >= 10000:
+            if len(notices) >= NOTICE_CAPACITY:
                 raise ValueError('early_notice_capacity_requires_review')
             identifier = event_fingerprint({'source': identity, 'rule': rule_revision(rule),
                                            'group': match['group'], 'anchor': match['window_end']})
@@ -222,7 +230,7 @@ def run(client, *, path, rule, identity, start, now, frontier, budget=20000, cap
     return result
 
 
-def queue_final(db, detections, frontier):
+def queue_final(db, detections, frontier, *, standalone_final=False):
     db.execute('CREATE TABLE IF NOT EXISTS early_final_outbox (id TEXT PRIMARY KEY, body TEXT NOT NULL)')
     count = db.execute("SELECT count(*) FROM early_final_outbox WHERE id NOT IN ('frontier','overflow')").fetchone()[0]
     complete = True
@@ -237,31 +245,61 @@ def queue_final(db, detections, frontier):
                 db.execute('INSERT OR REPLACE INTO early_final_outbox VALUES(?,?)', ('overflow', json.dumps('final_link_intent_capacity_requires_review')))
                 continue
             summary = {key: match[key] for key in ('group', 'rule_version', 'window_start', 'window_end', 'event_count')}
+            if standalone_final:
+                proof = match['evidence'][:10]
+                if len(proof) != 10 or not all(item['complete'] for item in proof):
+                    raise ValueError('standalone_final_requires_complete_evidence')
+                summary.update(proof=proof, title=match['alert']['title'], severity=match['severity'])
             db.execute('INSERT OR IGNORE INTO early_final_outbox VALUES(?,?)', (identifier, json.dumps(summary)))
             count += 1
     db.execute('INSERT OR REPLACE INTO early_final_outbox VALUES(?,?)', ('frontier', json.dumps(frontier)))
     return complete
 
 
-def finalize(client, *, final_db, path, commit_final=True):
+def emit_final_notice(db, identifier, match):
+    group = match['group']
+    body = {'id': identifier, 'organization': group['organization.id'], 'rule_id': 'AUTH-001',
+            'rule_version': match['rule_version'], 'title': match['title'], 'severity': match['severity'],
+            'group': group, 'source_ip': group['source.ip'], 'window_start': match['window_start'],
+            'window_end': match['window_end'], 'observed_count': 10, 'threshold': 10,
+            'window_seconds': 300, 'evidence': match['proof'], 'final_observed_count': match['event_count'],
+            'attack_success': 'not_established'}
+    emit(db, body, 'confirmed', final_id=identifier, reason=FINAL_ONLY_REASON)
+
+
+def finalize(client, *, final_db, path, commit_final=True, retained_matches=(), standalone_final=False):
+    if standalone_final:
+        prepared(client)
     queued = final_db.execute('SELECT id,body FROM early_final_outbox').fetchall()
-    matches = [(identifier, json.loads(encoded)) for identifier, encoded in queued if identifier not in ('frontier', 'overflow')]
+    pending = [(identifier, json.loads(encoded)) for identifier, encoded in queued if identifier not in ('frontier', 'overflow')]
+    matches = [*pending, *retained_matches]
     overflow = any(identifier == 'overflow' for identifier, _ in queued)
     frontier = next((utc(json.loads(encoded)) for identifier, encoded in queued if identifier == 'frontier'), None)
     with closing(connection(path)) as db:
         db.execute('BEGIN IMMEDIATE')
-        for encoded, in db.execute('SELECT body FROM early_notices').fetchall():
-            body = json.loads(encoded)
-            if body['state'] not in OPEN:
+        notices = [json.loads(encoded) for encoded, in db.execute('SELECT body FROM early_notices')]
+        confirmed = {body['final_alert_id'] for body in notices if body['state'] == 'confirmed'}
+        for body in notices:
+            opened = body['state'] in OPEN
+            if not opened and not (retained_matches and body['state'] == 'corrected'):
                 continue
             found = next(((key, match) for key, match in matches if related(body, match)), None)
-            if found:
+            if found and (not standalone_final or found[0] not in confirmed):
                 body['final_observed_count'] = found[1]['event_count']
                 emit(db, body, 'confirmed', final_id=found[0], reason='immutable_final_alert_linked')
-            elif overflow:
+                confirmed.add(found[0])
+            elif opened and overflow:
                 emit(db, body, 'delayed', reason='final_link_intent_capacity_requires_manual_reconciliation')
-            elif frontier and frontier > utc(body['window_end']) + timedelta(milliseconds=5):
+            elif opened and frontier and frontier > utc(body['window_end']) + timedelta(milliseconds=5):
                 emit(db, body, 'corrected', reason='no_final_match_or_final_suppression; not_a_benign_verdict')
+        if standalone_final:
+            # Older metadata can still link an existing notice. Opening a
+            # confirmed-only card requires evidence carried by the final intent.
+            unlinked = [(key, match) for key, match in pending if key not in confirmed and 'proof' in match]
+            if unlinked and len(notices) + len(unlinked) > NOTICE_CAPACITY:
+                raise ValueError('early_notice_capacity_requires_review')
+            for identifier, match in unlinked:
+                emit_final_notice(db, identifier, match)
         db.commit()
     # Only remove durable final intents after the sidecar transition commits.
     final_db.execute("DELETE FROM early_final_outbox WHERE id!='overflow'")
@@ -270,9 +308,11 @@ def finalize(client, *, final_db, path, commit_final=True):
     return {**flush(client, path), 'early_final_reconcile_required': int(overflow)}
 
 
-def delayed(client, path):
+def delayed(client, path, *, verify_mapping=False):
     if not Path(path).exists():
         return
+    if verify_mapping:
+        prepared(client)
     with closing(connection(path)) as db:
         db.execute('BEGIN IMMEDIATE')
         for encoded, in db.execute('SELECT body FROM early_notices').fetchall():

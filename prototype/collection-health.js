@@ -51,9 +51,10 @@
     const timer = setTimeout(() => active.abort(), 15000);
     state.textContent='조회 중 · 마지막 조회 내용 유지';
     try {
-      const response = await fetch('/api/agents/health' + (after ? '?cursor=' + encodeURIComponent(after) : ''),
+      const doFetch = window.CloudSOCLive?.dedupFetch || fetch;
+      const response = await doFetch('/api/agents/health' + (after ? '?cursor=' + encodeURIComponent(after) : ''),
         {signal: active.signal, credentials: 'same-origin', cache: 'no-store'});
-      if (!response.ok) { const error = new Error('request failed'); error.login = response.status === 401; throw error; }
+      if (!response.ok) { const error = new Error('request failed'); error.status = response.status; error.login = response.status === 401; throw error; }
       const data = await response.json();
       if (request !== generation || active.signal.aborted) return;
       if (!Array.isArray(data.rows) || data.rows.length > 50) throw new Error('잘못된 보고 응답입니다.');
@@ -90,7 +91,9 @@
   }
   let after=null;
   const live=window.CloudSOCLive.create({host:document.querySelector('.page-heading'),interval:10000,
-    load:signal=>load(after,signal),apply:()=>{},onError:error=>{state.textContent=error.login?'관리자 로그인이 필요합니다.':'갱신 실패 · 마지막 조회 내용을 표시합니다. 연결과 권한을 확인하세요.';}});
+    load:signal=>load(after,signal),apply:()=>{},
+    onAuthLoss:status=>{rows.replaceChildren();cursor=null;next.disabled=true;state.textContent=status===401?'관리자 로그인이 필요합니다. 이전 조직 수집 보고를 초기화했습니다.':'수집 상태 조회 권한이 없습니다.';},
+    onError:error=>{state.textContent=error.login?'관리자 로그인이 필요합니다.':'갱신 실패 · 마지막 조회 내용을 표시합니다. 연결과 권한을 확인하세요.';}});
   document.querySelector('#refresh').addEventListener('click',()=>{after=null;live.refresh(true);});
   next.addEventListener('click',()=>{if(cursor){after=cursor;live.refresh(true);}});
   live.start();

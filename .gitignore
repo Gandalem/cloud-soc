@@ -33,3 +33,4 @@ htmlcov/
 .playwright-cli/
 output/playwright/
 prototype/tests/node_modules/
+prototype/node_modules/

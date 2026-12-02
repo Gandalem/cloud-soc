@@ -1,6 +1,11 @@
 {
   "name": "cloud-soc-ui-contract-tests",
   "private": true,
-  "scripts": { "test": "node --test" },
-  "devDependencies": { "linkedom": "0.18.12" }
+  "scripts": {
+    "test": "node --test"
+  },
+  "devDependencies": {
+    "linkedom": "0.18.12",
+    "playwright-core": "1.50.1"
+  }
 }

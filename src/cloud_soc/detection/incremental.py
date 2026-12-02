@@ -12,7 +12,7 @@ from uuid import uuid4
 
 from cloud_soc.detection.engine import detect_rule, event_fingerprint, parse_event_timestamp, event_evidence, build_group_key, get_field_value, rule_revision
 from cloud_soc.detection.worker import approved_rules, ALERTS
-from cloud_soc.detection import staging
+from cloud_soc.detection import fast_auth, staging
 from cloud_soc.detection import early
 from cloud_soc.elastic.repository import ensure_provenance_mapping, save_security_alert
 from cloud_soc.main import make_alert_id, build_security_alert
@@ -31,7 +31,7 @@ def utc(value):
 
 def run_incremental(client, *, state_path, start, now=None, max_documents=20000, max_active_events=20000,
                     lateness_seconds=900, scanner=None, source_id='local', accept_legacy_exclusion=False, include_cloud=False, include_sequence=False, include_attacks=False, include_patterns=False, early_auth=False,
-                    isolated_all=False, rule_ids=None, additional_rule_ids=None, status_id=None):
+                    isolated_all=False, rule_ids=None, additional_rule_ids=None, status_id=None, fast_auth_final=False):
     """Late events beyond the finalized frontier are counted, never silently replayed.
 
     A 15-minute normalization receipt overlap handles bounded refresh/write delays.
@@ -54,6 +54,8 @@ def run_incremental(client, *, state_path, start, now=None, max_documents=20000,
     if (status_id not in (None, expected_status, 'detector-priority', 'detector-mall-login', 'detector-security-scenarios')
             or status_id == 'detector-priority' and (additional_rule_ids is not None or early_auth)):
         raise ValueError('Invalid status ownership')
+    if fast_auth_final and status_id is not None:
+        raise ValueError('Fast finalization owns only the default AUTH status')
     status_id = status_id or expected_status
     if (type(max_documents) is not int or type(max_active_events) is not int
             or not 1 <= max_documents <= 100000 or not 1 <= max_active_events <= 1_000_000
@@ -64,6 +66,8 @@ def run_incremental(client, *, state_path, start, now=None, max_documents=20000,
     rules = approved_rules(include_cloud=include_cloud, include_sequence=include_sequence,
                            include_attacks=include_attacks, include_patterns=include_patterns,
                            isolated_all=isolated_all, rule_ids=rule_ids, additional_rule_ids=additional_rule_ids)
+    if fast_auth_final and (len(rules) != 1 or not fast_auth.supports(rules[0])):
+        raise ValueError('Fast finalization requires the AUTH-001 threshold')
     path = Path(state_path)
     if path.is_symlink():
         raise ValueError('unsafe_state_path')
@@ -76,8 +80,12 @@ def run_incremental(client, *, state_path, start, now=None, max_documents=20000,
             raise ValueError('state_file_must_be_private_and_regular')
     identity = event_fingerprint({'rules': rules, 'start': start.isoformat(), 'lateness': lateness_seconds,
                                   'index': NORMALIZED, 'source': source_id, 'legacy_exclusion': accept_legacy_exclusion,
-                                  'runtime_contract': 2, 'rule_versions': [rule_revision(rule) for rule in rules]})
+                                  'runtime_contract': 2, 'rule_versions': [rule_revision(rule) for rule in rules],
+                                  **({'auth_finalization': fast_auth.CONTRACT} if fast_auth_final else {})})
     with closing(sqlite3.connect(path, timeout=0)) as db:
+        if fast_auth_final and db.execute("SELECT 1 FROM sqlite_master WHERE type='table' "
+                                         "AND name IN ('state','review_state','early_runtime')").fetchone():
+            raise ValueError('Fast finalization requires independent state')
         db.execute('PRAGMA journal_mode=WAL')
         db.execute('PRAGMA synchronous=FULL')
         db.execute('CREATE TABLE IF NOT EXISTS runtime (id INTEGER PRIMARY KEY CHECK(id=1), body TEXT NOT NULL)')
@@ -93,27 +101,42 @@ def run_incremental(client, *, state_path, start, now=None, max_documents=20000,
         checkpoint = utc(state['checkpoint'])
         if checkpoint > now:
             raise ValueError('clock_regression')
-        end = min(now - timedelta(seconds=30), checkpoint + timedelta(minutes=5))
-        lower = max(start, checkpoint - timedelta(minutes=15))
+        receipt_grace = fast_auth.RECEIPT_GRACE if fast_auth_final else 30
+        end = min(now - timedelta(seconds=receipt_grace), checkpoint + timedelta(minutes=5))
+        receipt_overlap = timedelta(minutes=15)
+        lateness = timedelta(seconds=lateness_seconds)
+        lower = max(start, checkpoint - receipt_overlap)
         scan_state = staging.prepare(db, identity, checkpoint.isoformat(), lower.isoformat(), end.isoformat())
         lower, end = utc(scan_state['lower']), utc(scan_state['end'])
         counts = {'events': 0, 'created': 0, 'existing': 0, 'late': 0}
+        if fast_auth_final:
+            counts['fast_auth_final'] = 1
         rule_stats = stats_for(rules)
         run_id = str(uuid4())
         early_path = early.location(path)
+
+        def reconcile_early(*, commit_final=True):
+            counts.update(early.finalize(client, final_db=db, path=early_path, commit_final=commit_final,
+                retained_matches=fast_auth.retained_matches(state) if fast_auth_final else (),
+                standalone_final=fast_auth_final))
+
         if early_auth:
             try:
+                has_final_queue = db.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='early_final_outbox'").fetchone()
+                if fast_auth_final and has_final_queue:
+                    # A final committed before a crash already owns this episode.
+                    reconcile_early(commit_final=False)
                 counts.update(early.run(client, path=early_path, rule=rules[0], identity=identity,
                     start=start, now=now, frontier=state['frontier'], budget=max_documents,
                     capacity=max_active_events, scanner=scanner))
-                # Retry final links from an earlier committed cycle before reading new input.
-                if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='early_final_outbox'").fetchone():
-                    counts.update(early.finalize(client, final_db=db, path=early_path, commit_final=False))
+                if not fast_auth_final and has_final_queue:
+                    reconcile_early(commit_final=False)
             except Exception:
                 # Provisional delivery must not disable the existing final detector.
                 counts['early_failed'] = 1
                 try:
-                    early.delayed(client, early_path)
+                    early.delayed(client, early_path, verify_mapping=fast_auth_final)
                 except Exception:
                     pass
 
@@ -151,13 +174,19 @@ def run_incremental(client, *, state_path, start, now=None, max_documents=20000,
                 if legacy['count'] and not accept_legacy_exclusion:
                     raise ValueError('legacy_missing_normalization_time_requires_explicit_exclusion')
                 state['legacy_excluded'] = legacy['count']
+            if fast_auth_final and set(client.indices.get_mapping(index=ALERTS)) != {ALERTS}:
+                raise ValueError('unexpected_alert_scope')
             ensure_provenance_mapping(client, ALERTS)
             if not staging.read_window(client, db, scan_state, budget=max_documents, seen=state['seen'], scanner=scanner):
                 counts['input_pending'] = db.execute('SELECT count(*) FROM input_hits').fetchone()[0]
                 publish('running', 'input_scan_pending')
                 db.commit()
                 return counts
+            if fast_auth_final and not fast_auth.seal_scan(db, scan_state, row, now):
+                return counts  # The state owner completed or replaced this scan during handoff.
+            as_of = utc(scan_state['sealed_at']) if fast_auth_final else now
             frontier = utc(state['frontier'])
+            added = set()
             for hit in staging.staged_hits(db):
                 if hit.get('_index') != NORMALIZED or not hit.get('_id'):
                     raise ValueError('invalid_reference')
@@ -175,8 +204,10 @@ def run_incremental(client, *, state_path, start, now=None, max_documents=20000,
                 counts['events'] += 1
                 try:
                     stamp = parse_event_timestamp(event)
-                    time_reason = ('late_event' if stamp < frontier else
-                                   'future_event_clock' if stamp > now + timedelta(minutes=5) else None)
+                    late_stamp = stamp < frontier and (
+                        not fast_auth_final or received - stamp > lateness)
+                    time_reason = ('late_event' if late_stamp else
+                                   'future_event_clock' if stamp > as_of + timedelta(minutes=5) else None)
                 except (ValueError, TypeError):
                     time_reason = 'invalid_event_time'
                 eligible = False
@@ -211,14 +242,22 @@ def run_incremental(client, *, state_path, start, now=None, max_documents=20000,
                     state['late_total'] += 1
                 if eligible:
                     state['pending'][key] = event
-            final = max(frontier, end - timedelta(seconds=lateness_seconds))
-            ready = [e for e in state['pending'].values() if parse_event_timestamp(e) < final]
+                    if fast_auth_final:
+                        added.add(key)
+            # Retain the legacy lateness frontier independently of fast positive decisions.
+            settled_end = min(end, as_of - timedelta(seconds=30)) if fast_auth_final else end
+            final = max(frontier, settled_end - lateness)
+            ready = [] if fast_auth_final else [e for e in state['pending'].values() if parse_event_timestamp(e) < final]
             # Stateful engine preserves the same event ordering and cooldown as batch detection.
             extra_groups = state.setdefault('rule_groups', {})
             runtimes = {rule['id']: state['groups'] if i == 0 else extra_groups.setdefault(rule['id'], {})
                         for i, rule in enumerate(rules) if rule.get('type', 'threshold') in ('threshold', 'sequence', 'ordered', 'diversity', 'cardinality')}
             detections = []
             for rule in rules:
+                if fast_auth_final:
+                    detections, evaluated = fast_auth.detect(state, rule, added, end)
+                    rule_stats[rule['id']].update(evaluated_events=evaluated, detection_matches=len(detections))
+                    continue
                 eligible_ready = [e for e in ready if evaluate(e, rule)[0] == 'matched' and
                                   build_group_key(e, list(dict.fromkeys(['organization.id', *rule['group_by']]))) is not None and
                                   all(get_field_value(e, f) not in (None, '') for f in ['organization.id', *rule['group_by']]) and
@@ -227,29 +266,36 @@ def run_incremental(client, *, state_path, start, now=None, max_documents=20000,
                 found = detect_rule(eligible_ready, rule, runtime=runtimes.get(rule['id']))
                 rule_stats[rule['id']]['detection_matches'] = len(found)
                 detections.extend(found)
-            final_links = []
-            for detection in detections:
+            final_links = [(detection, make_alert_id(detection)) for detection in detections]
+            if fast_auth_final:
+                fast_auth.retain(state, rules[0], final_links, end, final, lateness, receipt_overlap)
+                active = len(state['pending']) + sum(len(matches) for matches in state['fast_matches'].values())
+                if active > max_active_events:
+                    raise ValueError('active_state_limit')
+            for detection, identifier in final_links:
                 result = save_security_alert(client, build_security_alert(detection), index_name=ALERTS,
-                    document_id=make_alert_id(detection), refresh=False, index_prepared=True)
+                    document_id=identifier, refresh=False, index_prepared=True)
                 if result['result'] not in ('created', 'existing'):
                     raise RuntimeError('unexpected_alert_write')
                 counts[result['result']] += 1
                 rule_stats[detection['rule_id']]['alerts_' + result['result']] += 1
-                final_links.append((detection, make_alert_id(detection)))
-            state['pending'] = {k: e for k, e in state['pending'].items() if parse_event_timestamp(e) >= final}
-            for rule in rules:
-                groups = runtimes.get(rule['id'], {})
-                window = timedelta(seconds=retention_seconds(rule) if rule.get('type') == 'sequence'
-                                   else rule['time_window']['seconds'])
-                cooldown = timedelta(seconds=rule.get('cooldown', {}).get('seconds', 0))
-                for key, group in list(groups.items()):
-                    slot = 'failures' if rule.get('type') == 'sequence' else 'window'
-                    group[slot] = [e for e in group[slot] if parse_event_timestamp(e) >= final - window]
-                    if not group[slot] and (not group.get('last_alert') or utc(group['last_alert']) < final - cooldown):
-                        del groups[key]
-            state['seen'] = {k: t for k, t in state['seen'].items() if utc(t) >= end - timedelta(minutes=15)}
-            if len(state['pending']) + sum(len(g.get('window', g.get('failures', []))) for groups in runtimes.values() for g in groups.values()) > max_active_events:
-                raise ValueError('active_state_limit')
+            if not fast_auth_final:
+                state['pending'] = {k: e for k, e in state['pending'].items() if parse_event_timestamp(e) >= final}
+                for rule in rules:
+                    groups = runtimes.get(rule['id'], {})
+                    window = timedelta(seconds=retention_seconds(rule) if rule.get('type') == 'sequence'
+                                       else rule['time_window']['seconds'])
+                    cooldown = timedelta(seconds=rule.get('cooldown', {}).get('seconds', 0))
+                    for key, group in list(groups.items()):
+                        slot = 'failures' if rule.get('type') == 'sequence' else 'window'
+                        group[slot] = [e for e in group[slot] if parse_event_timestamp(e) >= final - window]
+                        if not group[slot] and (not group.get('last_alert') or utc(group['last_alert']) < final - cooldown):
+                            del groups[key]
+                active = len(state['pending']) + sum(len(g.get('window', g.get('failures', [])))
+                    for groups in runtimes.values() for g in groups.values())
+                if active > max_active_events:
+                    raise ValueError('active_state_limit')
+            state['seen'] = {k: t for k, t in state['seen'].items() if utc(t) >= end - receipt_overlap}
             state.update(checkpoint=end.isoformat(), frontier=final.isoformat(), last_success=now.isoformat())
             state['excluded_total'] = state.get('excluded_total', 0) + sum(c['excluded'] for c in rule_stats.values())
             runs(client, rules, rule_stats, run_id=run_id, stamp=now.isoformat(), start=lower.isoformat(),
@@ -260,17 +306,17 @@ def run_incremental(client, *, state_path, start, now=None, max_documents=20000,
             queue_committed_runs(db, rules, rule_stats, run_id=run_id, stamp=now.isoformat(),
                                  start=lower.isoformat(), end=end.isoformat())
             if early_auth:
-                if not early.queue_final(db, final_links, final.isoformat()):
+                if not early.queue_final(db, final_links, final.isoformat(), standalone_final=fast_auth_final):
                     counts['early_final_reconcile_required'] = 1
             staging.clear(db)
             db.commit()
             if early_auth:
                 try:
-                    counts.update(early.finalize(client, final_db=db, path=early_path))
+                    reconcile_early()
                 except Exception:
                     counts['early_final_link_pending'] = 1
                     try:
-                        early.delayed(client, early_path)
+                        early.delayed(client, early_path, verify_mapping=fast_auth_final)
                     except Exception:
                         pass
             # Checkpoint and delivery intent are now committed together. A later ES
@@ -291,7 +337,7 @@ def run_incremental(client, *, state_path, start, now=None, max_documents=20000,
             db.rollback()
             if early_auth:
                 try:
-                    early.delayed(client, early_path)
+                    early.delayed(client, early_path, verify_mapping=fast_auth_final)
                 except Exception:
                     pass
             if scan_state.get('pit'):

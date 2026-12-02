@@ -14,6 +14,15 @@ test('one card per logical notice and state changes preserve identity',()=>{
  w.CloudSOCNotices.render(box,{body:{state:'ok',rows:[{...row,effective_state:'confirmed',final_alert_id:'b'.repeat(64)}]}});
  assert.equal(box.children[0].children.length,1);assert.match(text(box),/근거 확정/);assert.match(text(box),/최종 경보 조사/);
 });
+test('confirmed-only response renders one card with a final alert link',()=>{
+ const w=scope(),box=node('div'),id='b'.repeat(64);
+ w.CloudSOCNotices.render(box,{body:{state:'ok',rows:[{...row,id,effective_state:'confirmed',
+  final_alert_id:id,reason:'immutable_final_alert_without_provisional'}]}});
+ const cards=box.children[0].children;
+ assert.equal(cards.length,1);assert.equal(cards[0].dataset.state,'confirmed');
+ assert.equal(cards[0].children.find(child=>child.tag==='a').href,'workbench.html?alert='+id);
+ assert.match(text(cards[0]),/확정 근거 10건/);assert.doesNotMatch(text(cards[0]),/초기 유효 근거|초기 생성/);
+});
 test('unconfigured, actual zero, failures and unavailable permission remain distinct',()=>{
  const w=scope(),box=node('div');
  for(const [result,message]of [[{body:{state:'not_configured'}},/아직 설정되지/],[{body:{state:'ok',rows:[]}},/0건/],[{status:403},/권한이 없습니다/],[{status:503},/조회 실패/],[{loading:true},/조회 중/]]){

@@ -148,3 +148,191 @@ test('empty list, direct detail and untrusted return page never redirect to over
   const hostile=browser('investigation.js',[ok(detail)],'?case='+id+'&return_page=https://evil.example');await settle();
   assert.equal(hostile.get('case-back').href,'cases.html?#case-queue');
 });
+
+function liveInvestigationBrowser(responses,search='?case='+id){
+  const dom=require('./live-dom.cjs').dom();
+  const elements=new Map(),calls=[];
+  function element(tag){return dom.element(tag);}
+  const get=name=>{
+    if(!elements.has(name)){
+      const node=element();
+      if(name==='work-owner'){
+        let selected='';
+        Object.defineProperty(node,'value',{get(){return selected;},set(value){selected=node.children.some(option=>option.value===value)?value:'';}});
+      }
+      elements.set(name,node);
+    }
+    return elements.get(name);
+  };
+  const context={
+    document:{
+      documentElement:{dataset:{theme:'light'}},
+      body:get('body-root'),
+      getElementById:get,
+      createElement:element,
+      createElementNS:element,
+      hidden:false,
+      addEventListener(){},
+      removeEventListener(){},
+    },
+    window:{location:{search,href:'workbench.html'+search,hash:''},history:{replaceState(){}},addEventListener(){},removeEventListener(){}},
+    URLSearchParams,Date,crypto:{randomUUID},navigator:{onLine:true},
+    fetch:async(url,options)=>{calls.push({url,options});return responses.shift()();},
+  };
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../mall-alerts.js'),'utf8'),context);
+  dom.install(context);
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../attack-graph.js'),'utf8'),context);
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../investigation.js'),'utf8'),context);
+  const pollNow=()=>get('investigation-status').parentElement.querySelectorAll('.live-controls button')[1].listeners.click();
+  return {get,calls,pollNow,tick:()=>dom.tick()};
+}
+
+const fullText=n=>((n?.textContent||'')+' '+(n?.children||[]).map(fullText).join(' ')).trim();
+const statusError=status=>()=>({ok:false,status,json:async()=>({error:'ERR_'+status})});
+
+test('open case clears all sensitive DOM, graph panels, pending and rejects late responses on 401, 403 and single-case 404',async()=>{
+  const alertRow={id:'al-secret',snapshot:{title:'SECRET_ALERT',timestamp:'2026-10-01T00:00:00Z',event_count:7,organization:'secret-org',source_ip:'203.0.113.99'}};
+  const fullCase={case:{...row,title:'SECRET_CASE_TITLE',organization:'secret-org',owner:'analyst-secret',priority:'critical',status:'investigating',verdict:'malicious'},alerts:[alertRow],history:[{at:'2026-10-01T00:00:00Z',actor:'analyst-secret',version:1,action:'created',changes:{title:'SECRET_CASE_TITLE'},note:'SECRET_HIST_NOTE'}],history_next:null,actor:'admin'};
+  const fullAlert={alert:{...alertRow.snapshot,id:'al-secret',rule:'ATTACK-01'},condition:{event_count:7},mitre:{tactics:['Credential Access'],techniques:[{id:'T1110',name:'SECRET_TECHNIQUE',tactic:'Credential Access'}]},evidence_count:0,evidence_limit:0};
+
+  // 1) 401 on live refresh clears all sensitive DOM + graph/MITRE/timeline while dropping late alert 200 response
+  let releaseLateAlert;
+  const ui401=liveInvestigationBrowser([
+    ok(fullCase),
+    ()=>new Promise(resolve=>{releaseLateAlert=resolve;}),
+    ok(fullCase),
+    statusError(401),
+  ]);
+  await settle();await settle();
+  assert.equal(ui401.get('case-title').textContent,'SECRET_CASE_TITLE');
+  ui401.get('work-note').value='SECRET_UNSAVED_MEMO';
+  ui401.get('graph-search').value='secret-org';
+  ui401.get('case-alerts').children[0].children[0].listeners.click();
+  await settle();
+  ui401.pollNow();
+  await settle();await settle();
+
+  for(const idKey of ['case-title','case-summary','meta-status','meta-owner','meta-org','meta-alerts','case-alerts','case-history','attack-graph-canvas','graph-node-inspector','attack-timeline','attack-mitre']){
+    assert.ok(!fullText(ui401.get(idKey)).includes('SECRET_'),`${idKey} must be wiped on 401`);
+  }
+  assert.equal(ui401.get('case-priority-badge').hidden,true);
+  assert.equal(ui401.get('case-work-panel').hidden,true);
+  assert.equal(ui401.get('work-note').value,'');
+  assert.equal(ui401.get('graph-search').value,'');
+  assert.match(ui401.get('investigation-error').textContent,/세션이 만료되었습니다/);
+
+  releaseLateAlert({ok:true,json:async()=>fullAlert});
+  await settle();await settle();
+  for(const idKey of ['case-alerts','attack-graph-canvas','attack-mitre','attack-timeline']){
+    assert.ok(!fullText(ui401.get(idKey)).includes('SECRET_'),`Late response must not repopulate ${idKey}`);
+  }
+
+  // 2) 403 on live refresh clears all sensitive DOM
+  const ui403=liveInvestigationBrowser([ok(fullCase),ok(fullCase),statusError(403)]);
+  await settle();await settle();
+  ui403.get('work-note').value='MEMO_403';
+  ui403.pollNow();
+  await settle();await settle();
+  assert.equal(ui403.get('work-note').value,'');
+  assert.equal(ui403.get('case-work-panel').hidden,true);
+  assert.ok(!fullText(ui403.get('case-title')).includes('SECRET_'));
+  assert.match(ui403.get('investigation-error').textContent,/권한이 없습니다/);
+
+  // 3) Single-case 404 (via reload and via live) wipes all sensitive DOM and blocks late alert response
+  let releaseLate404;
+  const ui404=liveInvestigationBrowser([
+    ok(fullCase),
+    ()=>new Promise(resolve=>{releaseLate404=resolve;}),
+    ok(fullCase),
+    statusError(404),
+  ]);
+  await settle();await settle();
+  ui404.get('work-note').value='MEMO_404';
+  ui404.get('case-alerts').children[0].children[0].listeners.click();
+  await settle();
+  ui404.get('case-reload').listeners.click();
+  await settle();await settle();
+  for(const idKey of ['case-title','case-summary','meta-org','case-alerts','case-history','attack-graph-canvas','attack-mitre','attack-timeline']){
+    assert.ok(!fullText(ui404.get(idKey)).includes('SECRET_'),`${idKey} must be wiped on single-case 404`);
+  }
+  assert.equal(ui404.get('work-note').value,'');
+  assert.equal(ui404.get('case-work-panel').hidden,true);
+  assert.match(ui404.get('investigation-error').textContent,/찾을 수 없거나|권한·범위 밖/);
+  releaseLate404({ok:true,json:async()=>fullAlert});
+  await settle();await settle();
+  assert.ok(!fullText(ui404.get('attack-mitre')).includes('SECRET_TECHNIQUE'));
+
+  const ui404Live=liveInvestigationBrowser([ok(fullCase),ok(fullCase),statusError(404)]);
+  await settle();await settle();
+  ui404Live.pollNow();
+  await settle();await settle();
+  assert.ok(!fullText(ui404Live.get('case-title')).includes('SECRET_'));
+  assert.equal(ui404Live.get('case-work-panel').hidden,true);
+  assert.match(ui404Live.get('investigation-error').textContent,/찾을 수 없거나|권한·범위 밖/);
+});
+
+test('open case retains sensitive DOM, memo and graph on transient 503 and recovers on 200',async()=>{
+  const alertRow={id:'al-keep',snapshot:{title:'KEEP_ALERT',timestamp:'2026-10-01T00:00:00Z',event_count:3,organization:'school'}};
+  const fullCase={case:{...row,title:'KEEP_CASE_TITLE',organization:'school',owner:'admin',priority:'high',status:'investigating',verdict:'unreviewed'},alerts:[alertRow],history:[],history_next:null,actor:'admin'};
+  const ui=liveInvestigationBrowser([
+    ok(fullCase),
+    ok(fullCase),
+    statusError(503),
+    statusError(503),
+    ok(fullCase),
+  ]);
+  await settle();await settle();
+  ui.get('work-note').value='Keep during 503';
+  ui.pollNow();
+  await settle();await settle();
+  assert.equal(ui.get('case-title').textContent,'KEEP_CASE_TITLE');
+  assert.equal(ui.get('work-note').value,'Keep during 503');
+  assert.equal(ui.get('case-work-panel').hidden,false);
+  assert.ok(fullText(ui.get('attack-timeline')).includes('KEEP_ALERT'));
+  assert.match(ui.get('investigation-error').textContent,/유지됩니다/);
+
+  ui.get('case-reload').listeners.click();
+  await settle();await settle();
+  assert.equal(ui.get('case-title').textContent,'KEEP_CASE_TITLE');
+  assert.equal(ui.get('work-note').value,'Keep during 503');
+
+  ui.pollNow();
+  await settle();await settle();
+  assert.equal(ui.get('investigation-error').hidden,true);
+  assert.equal(ui.get('case-title').textContent,'KEEP_CASE_TITLE');
+});
+
+test('manual reload 503 followed by automatic 200 preserves memo and keeps existing alert detail buttons working',async()=>{
+  const alertRow={id:'al-manual-503',snapshot:{title:'MANUAL_503_ALERT',timestamp:'2026-10-01T00:00:00Z',event_count:5,organization:'school'}};
+  const fullCase={case:{...row,title:'MANUAL_503_CASE',organization:'school',owner:'admin',priority:'high',status:'investigating',verdict:'unreviewed'},alerts:[alertRow],history:[],history_next:null,actor:'admin'};
+  const fullAlert={alert:{...alertRow.snapshot,id:'al-manual-503',rule:'ATTACK-MANUAL-503'},condition:{event_count:5,threshold:3,time_window_seconds:600},mitre:{tactics:['Execution'],techniques:[{id:'T1059',name:'Command Shell',tactic:'Execution'}]},evidence_count:0,evidence_limit:0};
+  const ui=liveInvestigationBrowser([
+    ok(fullCase),
+    ok(fullCase),
+    statusError(503),
+    ok(fullCase),
+    ok(fullAlert),
+  ]);
+  await settle();await settle();
+  ui.get('work-note').value='Preserve across manual 503 + auto 200';
+
+  // Manual reload hits 503 -> must preserve case, memo, and keep live polling active
+  ui.get('case-reload').listeners.click();
+  await settle();await settle();
+  assert.equal(ui.get('case-title').textContent,'MANUAL_503_CASE');
+  assert.equal(ui.get('work-note').value,'Preserve across manual 503 + auto 200');
+  assert.match(ui.get('investigation-error').textContent,/유지됩니다/);
+  assert.equal(ui.get('investigation-status').textContent,'조회 실패 · 기존 내용 유지');
+
+  // Next automatic 5s poll returns 200 -> hides error, keeps memo, and keeps existing alert button functional
+  await ui.tick();
+  await settle();await settle();
+  assert.equal(ui.get('investigation-error').hidden,true);
+  assert.equal(ui.get('investigation-status').textContent,'조회 완료');
+  assert.equal(ui.get('work-note').value,'Preserve across manual 503 + auto 200');
+
+  ui.get('case-alerts').children[0].children[0].listeners.click();
+  await settle();await settle();
+  assert.match(fullText(ui.get('case-alerts')),/ATTACK-MANUAL-503/);
+  assert.match(fullText(ui.get('attack-mitre')),/T1059/);
+});
