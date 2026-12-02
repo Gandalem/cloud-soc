@@ -48,5 +48,39 @@
   $('slack-refresh').addEventListener('click',refresh);
   $('slack-unconfirmed-prev').addEventListener('click',()=>{offset=Math.max(0,offset-20);loadUnconfirmed().catch(()=>result('미확인 이력을 읽지 못했습니다.',true));});
   $('slack-unconfirmed-next').addEventListener('click',()=>{if(nextOffset!==null){offset=nextOffset;loadUnconfirmed().catch(()=>result('미확인 이력을 읽지 못했습니다.',true));}});
-  refresh();timer=setInterval(()=>{if(!busy)refresh();},5000);window.addEventListener('pagehide',()=>{clearInterval(timer);$('slack-webhook').value='';});
+  if(window.CloudSOCLive?.create){
+    const live=window.CloudSOCLive.create({
+      host:$('slack-result')?.parentElement,
+      interval:window.CloudSOCLive.intervals?.agents||10000,
+      enabled:()=>!busy,
+      load:async signal=>{
+        const doFetch=window.CloudSOCLive.dedupFetch||fetch;
+        const r1=await doFetch('/api/settings/notifications/slack',{credentials:'same-origin',cache:'no-store',signal});
+        const d1=await r1.json();if(!r1.ok){const e=new Error(d1.error||'Slack 설정을 읽지 못했습니다.');e.status=r1.status;throw e;}
+        const r2=await doFetch('/api/settings/notifications/slack/unconfirmed?offset='+offset,{credentials:'same-origin',cache:'no-store',signal});
+        const d2=await r2.json();if(!r2.ok){const e=new Error(d2.error||'미확인 이력을 읽지 못했습니다.');e.status=r2.status;throw e;}
+        return {config:d1,unconfirmed:d2};
+      },
+      apply:({config,unconfirmed})=>{
+        display(config);
+        nextOffset=unconfirmed.next_offset;
+        $('slack-unconfirmed-summary').textContent='수신 미확인 '+unconfirmed.total+'건 · '+(unconfirmed.items.length?offset+1:0)+'–'+(offset+unconfirmed.items.length)+' 표시';
+        $('slack-unconfirmed').replaceChildren();
+        for(const item of unconfirmed.items){
+          const row=document.createElement('article'),details=document.createElement('p'),button=document.createElement('button');row.className='slack-unconfirmed-item';
+          details.textContent=(item.kind==='test'?'테스트':'경보/통지')+' ID: '+item.source_id+' · '+item.severity.toUpperCase()+' · '+item.state+' · revision '+item.revision+' · 시도 '+item.attempts+'회 · 수신 미확인';
+          button.type='button';button.textContent='중복 위험 확인 후 수동 재전송';button.disabled=busy||!item.can_retry;
+          button.addEventListener('click',()=>{if(window.confirm('Slack에 이미 수신됐을 수 있습니다. 채널에서 ID '+item.source_id+'를 확인했나요? 재전송하면 중복 메시지가 생길 수 있습니다. 이 위험을 확인하고 다시 보낼까요?'))action(async()=>{await api('POST',{revision,notification_id:item.id,accept_duplicate_risk:true},'/retry');result('수동 재전송을 요청했습니다. 중복 가능성과 채널 수신을 확인하세요.');});});
+          row.append(details,button);$('slack-unconfirmed').append(row);
+        }
+        $('slack-unconfirmed-prev').disabled=busy||offset===0;$('slack-unconfirmed-next').disabled=busy||nextOffset===null;
+      },
+      onAuthLoss:st=>{$('slack-webhook').value='';$('slack-unconfirmed').replaceChildren();result(st===401?'세션이 만료되었습니다.':'Slack 설정 권한이 없습니다.',true);},
+      onError:()=>result('설정을 읽지 못했습니다. 로그인·권한·서버 상태를 확인하세요.',true)
+    });
+    live.start();
+    window.addEventListener('pagehide',()=>{$('slack-webhook').value='';});
+  }else{
+    refresh();timer=setInterval(()=>{if(!busy&&!document.hidden)refresh();},10000);window.addEventListener('pagehide',()=>{clearInterval(timer);$('slack-webhook').value='';});
+  }
 })();

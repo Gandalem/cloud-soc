@@ -315,6 +315,7 @@
 .builder-title-move {display:flex;align-items:center;gap:9px;width:100%;min-height:42px!important;padding:7px 8px!important;text-align:left;font:inherit;font-weight:650;border:1px solid transparent!important;background:transparent!important;color:inherit!important;cursor:grab!important;touch-action:none;user-select:none;border-radius:6px;}
 .builder-title-move:hover,.builder-title-move:focus-visible {background:var(--ui-soft,#edf4ff)!important;border-color:var(--ui-link,#326ec4)!important;}
 .builder-title-move span:last-child {min-width:0;overflow-wrap:anywhere;}
+.builder-title-move > span {pointer-events:none;}
 .builder-title-icon {font-size:23px;line-height:1;color:var(--ui-muted,#65758a);flex:none;}
 .builder-movebar {position:sticky;top:12px;z-index:12;display:flex;gap:16px;justify-content:space-between;align-items:center;margin:12px 0;padding:12px 14px;border:1px solid var(--ui-link,#326ec4);border-radius:8px;background:var(--ui-panel,#fff);color:var(--ui-text,#233246);font-size:12px;line-height:1.7;box-shadow:0 4px 18px #10213b12;}
 .builder-movebar[hidden] {display:none;}
@@ -334,3 +335,12 @@
 .platform-grid.editing .builder-widget {display:flex;flex-direction:column;}
 .platform-grid.editing .builder-widget h2 {flex:none;}
 .platform-grid.editing .builder-widget-content {flex:1;min-height:0;height:auto;overflow:auto;}
+.platform-grid.grid-stack {display:block;min-height:360px;}
+.platform-grid.grid-stack .grid-stack-placeholder > .placeholder-content {border:2px dashed var(--ui-link,#3b82f6);border-radius:10px;background:var(--ui-active,rgba(59,130,246,0.12));}
+.platform-grid.grid-stack > .builder-widget {grid-column:auto;grid-row:auto;box-sizing:border-box;}
+.platform-grid.grid-stack > .grid-stack-item > .ui-resizable-ne,
+.platform-grid.grid-stack > .grid-stack-item > .ui-resizable-nw,
+.platform-grid.grid-stack > .grid-stack-item > .ui-resizable-se,
+.platform-grid.grid-stack > .grid-stack-item > .ui-resizable-sw {background-image:none;}
+.platform-grid.grid-stack > .grid-stack-item > .ui-resizable-se {right:6px;bottom:6px;width:14px;height:14px;z-index:4;transform:none;border-right:2px solid var(--ui-muted,#65758a);border-bottom:2px solid var(--ui-muted,#65758a);}
+.platform-grid.grid-stack .builder-resize {right:26px;}

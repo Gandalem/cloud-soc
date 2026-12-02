@@ -35,6 +35,9 @@ def main(argv=None):
     parser.add_argument("--additional-rules", help="Enabled rules excluding AUTH-001, in separate state/status; preserve existing AUTH worker")
     parser.add_argument("--retrospective", action="store_true",
                         help="Separate-state historical-context review for events normalized beyond the lateness allowance")
+    parser.add_argument("--fast-auth-final", action="store_true",
+                        help="Local experiment: confirm a proven AUTH-001 match from a complete receipt scan; "
+                             "use a fresh exclusive state and index scope")
     parser.add_argument("--early-auth", action="store_true", help="Opt in to separate AUTH-001 provisional notices; needs explicit notice setup/permissions")
     parser.add_argument('--status-id', choices=('detector', 'detector-priority', 'detector-mall-login', 'detector-security-scenarios'), default=None,
                         help='Independent worker telemetry; explicit profiles require separate state')
@@ -43,7 +46,7 @@ def main(argv=None):
     parser.add_argument("--api-key-file")
     args = parser.parse_args(argv)
     if args.interval is None:
-        args.interval = 10 if args.early_auth else 60
+        args.interval = 10 if args.early_auth or args.fast_auth_final else 60
     try:
         if (not 10 <= args.interval <= 3600 or not 1 <= args.max_documents <= 100000
                 or not 1 <= args.max_active_events <= 1_000_000 or args.once and not args.run
@@ -65,6 +68,10 @@ def main(argv=None):
                 or Path(args.state).resolve() == Path('state/detection/runtime.sqlite').resolve()):
             raise ValueError('Retrospective review requires separate explicit state, no early/snapshot/isolated mode')
         selected_rules = approved_rules(**selection)
+        if args.fast_auth_final and (args.snapshot or args.retrospective or args.status_id is not None
+                or [rule['id'] for rule in selected_rules] != ['AUTH-001']
+                or Path(args.state).resolve() == Path('state/detection/runtime.sqlite').resolve()):
+            raise ValueError('Fast finalization requires AUTH-001 only and separate explicit state')
         if args.isolated_all and args.run:
             target = urlsplit(args.es_url or '')
             if (target.scheme != 'https' or target.hostname not in ('127.0.0.1', '::1', 'localhost')
@@ -79,6 +86,8 @@ def main(argv=None):
             print(','.join(rule['id'] for rule in selected_rules) + " valid; source=soc-normalized-v1; offline; no writes")
             return 0
         url = endpoint(args.es_url)
+        if args.fast_auth_final and urlsplit(url).hostname not in ('127.0.0.1', '::1', 'localhost'):
+            raise ValueError('Fast finalization requires loopback HTTPS')
         key = protected_key(args.api_key_file)
         ca = Path(args.ca_file)
         if not ca.is_file():
@@ -96,7 +105,8 @@ def main(argv=None):
                                               max_documents=args.max_documents, max_active_events=args.max_active_events,
                                               lateness_seconds=args.lateness_seconds, source_id=url,
                                               accept_legacy_exclusion=args.accept_legacy_exclusion, **selection, early_auth=args.early_auth,
-                                              status_id=args.status_id))
+                                              status_id=args.status_id,
+                                              **({'fast_auth_final': True} if args.fast_auth_final else {})))
                     print(json.dumps(result), flush=True)
                 except Exception as error:
                     failed = True

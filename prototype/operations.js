@@ -16,8 +16,13 @@
     return element;
   }
   async function request(path, signal) {
-    const response = await fetch(path, {cache: "no-store", credentials: "same-origin", signal});
-    if (!response.ok) throw new Error("서버 연결·권한·조회 조건을 확인하세요. (" + response.status + ")");
+    const doFetch = window.CloudSOCLive?.dedupFetch || fetch;
+    const response = await doFetch(path, {cache: "no-store", credentials: "same-origin", signal});
+    if (!response.ok) {
+      const error = new Error("서버 연결·권한·조회 조건을 확인하세요. (" + response.status + ")");
+      error.status = response.status;
+      throw error;
+    }
     return response.json();
   }
   function runtimeRules(pipeline) {
@@ -50,10 +55,25 @@
     window.CloudSOCLive.children(target,[table]);
   }
   function chart(target, section) {
-    target.replaceChildren();
-    if (!section || section.state !== "ok") { target.append(node("p", labels[section?.state] || "미확인")); return; }
-    if (!section.count) { target.append(node("p", "조회 구간의 기록이 없습니다.")); return; }
+    if (!section || section.state !== "ok") { target.replaceChildren(node("p", labels[section?.state] || "미확인")); return; }
+    if (!section.count) { target.replaceChildren(node("p", "조회 구간의 기록이 없습니다.")); return; }
     const buckets = section.buckets, max = Math.max(1, ...buckets.map((item) => item.count));
+    if (window.CloudSOCVisuals?.renderSeries && window.echarts) {
+      let box = target.querySelector?.('.soc-echart-box');
+      let caption = target.querySelector?.('p.ops-chart-range');
+      if (!box) {
+        target.replaceChildren();
+        box = node("div", undefined, "soc-echart-box");
+        box.setAttribute("role", "img");
+        caption = node("p", "", "ops-chart-range");
+        target.append(box, caption);
+      }
+      box.setAttribute("aria-label", "기간별 문서 수. 총 " + section.count + "건");
+      if (caption) caption.textContent = fmt(buckets[0]?.time) + " ~ " + fmt(buckets.at(-1)?.time);
+      window.CloudSOCVisuals.renderSeries(box, buckets, { type: target.id === "ops-alert-chart" ? "bar" : "line", colorKey: target.id === "ops-alert-chart" ? "rose" : "blue" });
+      return;
+    }
+    target.replaceChildren();
     const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
     svg.setAttribute("viewBox", "0 0 600 140"); svg.setAttribute("role", "img");
     svg.setAttribute("aria-label", "기간별 문서 수. 총 " + section.count + "건");
@@ -114,8 +134,12 @@
       limited ? '저장된 경보가 없습니다. 분석 상태가 불완전해 위험 없음으로 해석할 수 없습니다.' : '조회 기간에 저장된 경보가 없습니다. 지원 규칙과 수집 범위를 함께 확인하세요.') : labels[alerts.state];
     for (const row of alerts.rows || []) {
       const tr = node("tr");tr.dataset.liveKey=row.id;
-      for (const value of [fmt(row.timestamp), row.risk_level==='unassessed'?'미평가':row.risk_level, row.rule, row.title, row.service, row.organization,
-                          row.status === 'stored' ? '저장됨' : '미기록', row.event_count]) tr.append(node("td", value ?? "미관측"));
+      for (const [colIndex, value] of [fmt(row.timestamp), row.risk_level==='unassessed'?'미평가':row.risk_level, row.rule, row.title, row.service, row.organization,
+                          row.status === 'stored' ? '저장됨' : '미기록', row.event_count].entries()) {
+        const cell = node("td", value ?? "미관측");
+        if (colIndex === 1 && ['critical', 'high', 'medium', 'low'].includes(row.risk_level)) cell.dataset.severity = row.risk_level;
+        tr.append(cell);
+      }
       const td = node("td"), button = node("button", "상세 / 근거");
       button.type = "button"; button.addEventListener("click", () => detail(row.id)); td.append(button); tr.append(td); freshRows.append(tr);
     }
@@ -239,14 +263,26 @@
     } catch (error) { if (version === detailGeneration) $("ops-detail-state").textContent = error.message; }
   }
   let shownAlerts=null;
+  const alertTracker=window.CloudSOCLive?.createTracker?window.CloudSOCLive.createTracker(500):null;
   const pending=window.CloudSOCLive.notice($('ops-alert-rows').closest('section')||$('ops-alert-rows').parentElement,'새 경보');
-  const live=window.CloudSOCLive.create({host:$('ops-filter').parentElement,interval:10000,
+  function highlightRows(newIds){
+    if(!newIds||!newIds.size||!window.CloudSOCLive?.highlightNew)return;
+    for(const tr of $('ops-alert-rows').children){
+      if(newIds.has(tr.dataset?.liveKey))window.CloudSOCLive.highlightNew(tr);
+    }
+  }
+  const live=window.CloudSOCLive.create({host:$('ops-filter').parentElement,interval:window.CloudSOCLive?.intervals?.urgent||2000,
     load:signal=>{const end=new Date(),start=new Date(end-Number($('ops-period').value)*60000);return request('/api/operations?'+new URLSearchParams({start:start.toISOString(),end:end.toISOString()}),signal);},
     apply:(data,{manual})=>{if(!data?.sections||data.sections.alerts?.state==='unavailable')throw new Error('관제 조회 실패 · 이전 내용을 표시합니다.');
       const fresh=data.sections.alerts,added=(fresh.rows||[]).filter(r=>!(shownAlerts?.rows||[]).some(old=>old.id===r.id));
-      if(manual||!shownAlerts){shownAlerts=fresh;pending.clear();}
-      else if(added.length)pending.offer(added.length,()=>{shownAlerts=fresh;render(data);});
-      render({...data,sections:{...data.sections,alerts:{...fresh,rows:shownAlerts?.rows||[]}}});$('ops-error').hidden=true;},
+      let newlySeen=new Set();
+      if(manual||!shownAlerts){shownAlerts=fresh;pending.clear();newlySeen=alertTracker?alertTracker.diff((fresh.rows||[]).map(r=>r.id)):new Set();}
+      else if(added.length)pending.offer(added.length,()=>{shownAlerts=fresh;const seen=alertTracker?alertTracker.diff((fresh.rows||[]).map(r=>r.id)):new Set();render(data);highlightRows(seen);});
+      render({...data,sections:{...data.sections,alerts:{...fresh,rows:shownAlerts?.rows||[]}}});
+      highlightRows(newlySeen);
+      $('ops-error').hidden=true;
+      return {empty:(fresh.count===0&&(data.sections.intake?.count||0)===0)};},
+    onAuthLoss:status=>{shownAlerts=null;pending.clear();alertTracker?.reset();stopContext();if($('ops-detail')?.open)$('ops-detail').close();$('ops-metrics').replaceChildren();$('ops-alert-rows').replaceChildren();$('ops-runtime-rules')?.replaceChildren();$('ops-error').hidden=false;$('ops-error').textContent=status===401?'세션이 만료되었습니다. 이전 조직 관제 데이터를 보호하기 위해 화면을 초기화했습니다.':'관제 조회 권한이 없습니다.';},
     onError:error=>{$('ops-error').hidden=false;$('ops-error').textContent=error.message;}});
   function refresh(){pending.clear();return live.refresh(true);}
   $("ops-filter").addEventListener("submit", (event) => {event.preventDefault(); live.cancel();shownAlerts=null;pending.clear();refresh();});

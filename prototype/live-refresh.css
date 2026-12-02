@@ -1,1 +1,148 @@
-.live-controls{display:flex;flex-wrap:wrap;align-items:center;gap:.6rem;margin:.75rem 0;font-size:.85rem}.live-controls span{color:var(--muted,#60718a)}.live-controls button,.live-pending{padding:.45rem .7rem;border:1px solid #a8bdd8;border-radius:.4rem;background:var(--panel,#fff);color:var(--text,#183451);cursor:pointer}.live-pending{margin:.5rem 0;border-color:#3278cb;font-weight:600}.live-pending[hidden]{display:none}.live-controls button:focus-visible,.live-pending:focus-visible{outline:3px solid #3e82d5;outline-offset:2px}
+/* Shared live-refresh status strip, 7-state semantic indicators, and subtle new-alert highlight */
+.live-controls {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 10px 0 0;
+  padding: 6px 10px;
+  border: 1px solid var(--ui-border, #d8e1ec);
+  border-radius: var(--ui-radius-sm, 6px);
+  background: var(--ui-soft, #f8fafc);
+  font-size: 12px;
+}
+
+.live-controls span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--ui-muted, #5b6c82);
+  font-variant-numeric: tabular-nums;
+}
+
+.live-controls span::before {
+  content: "";
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: var(--ui-ok-dot, #10b981);
+}
+
+.live-controls[data-live-state="live"] span::before {
+  background: var(--ui-ok-dot, #10b981);
+  box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.18);
+}
+
+.live-controls[data-live-state="empty"] span::before {
+  background: var(--ui-low-dot, #38bdf8);
+}
+
+.live-controls[data-live-state="paused"] span::before,
+.live-controls[data-live-state="hidden"] span::before {
+  background: var(--ui-muted, #64748b);
+}
+
+.live-controls[data-live-state="stale"] {
+  border-color: var(--ui-warn-border, #fcd34d);
+}
+
+.live-controls[data-live-state="stale"] span {
+  color: var(--ui-warn-fg, #92400e);
+}
+
+.live-controls[data-live-state="stale"] span::before {
+  background: var(--ui-med-dot, #eab308);
+}
+
+.live-controls[data-live-state="error"],
+.live-controls[data-live-state="offline"],
+.live-controls[data-live-state="unauthorized"],
+.live-controls[data-live-state="forbidden"] {
+  border-color: var(--ui-crit-border, #fca5a5);
+}
+
+.live-controls[data-live-state="error"] span,
+.live-controls[data-live-state="offline"] span,
+.live-controls[data-live-state="unauthorized"] span,
+.live-controls[data-live-state="forbidden"] span {
+  color: var(--ui-crit-fg, #991b1b);
+  font-weight: 500;
+}
+
+.live-controls[data-live-state="error"] span::before,
+.live-controls[data-live-state="offline"] span::before,
+.live-controls[data-live-state="unauthorized"] span::before,
+.live-controls[data-live-state="forbidden"] span::before {
+  background: var(--ui-crit-dot, #f43f5e);
+}
+
+.live-controls button {
+  padding: 4px 10px;
+  min-height: 30px !important;
+  font-size: 12px;
+  border: 1px solid var(--ui-border-strong, #bccad9);
+  border-radius: var(--ui-radius-sm, 6px);
+  background: var(--ui-panel, #ffffff);
+  color: var(--ui-text, #0f172a);
+  cursor: pointer;
+}
+
+.live-controls button:hover:not(:disabled) {
+  background: var(--ui-hover, #e8f0fb);
+  border-color: var(--ui-link, #1d4ed8);
+}
+
+.live-pending {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 8px 0;
+  padding: 6px 12px;
+  min-height: 32px !important;
+  font-size: 12px;
+  font-weight: 600;
+  border: 1px solid var(--ui-info-border, #93c5fd);
+  border-radius: var(--ui-radius-pill, 999px);
+  background: var(--ui-info-bg, #dbeafe);
+  color: var(--ui-info-fg, #1e40af);
+  cursor: pointer;
+}
+
+.live-pending:hover {
+  filter: brightness(0.96);
+}
+
+.live-pending[hidden] {
+  display: none;
+}
+
+.live-controls button:focus-visible,
+.live-pending:focus-visible {
+  outline: 2px solid var(--ui-link, #1d4ed8);
+  outline-offset: 2px;
+}
+
+/* Subtle one-time highlight for newly detected alerts (no looping neon) */
+@keyframes socAlertFadeIn {
+  0% {
+    background-color: rgba(59, 130, 246, 0.22);
+    box-shadow: inset 0 0 0 1px rgba(59, 130, 246, 0.55);
+  }
+  100% {
+    background-color: transparent;
+    box-shadow: none;
+  }
+}
+
+.soc-alert-new {
+  animation: socAlertFadeIn 2.2s ease-out 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .soc-alert-new {
+    animation: none;
+    outline: 1px solid var(--ui-link, #3b82f6);
+  }
+}

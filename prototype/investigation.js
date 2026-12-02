@@ -6,7 +6,35 @@
   const priorities={critical:"긴급",high:"높음",medium:"중간",low:"낮음"};
   const evidenceStates={exact_reference:"정확한 문서 참조 확인",normalized_hash_mismatch:"정규화 근거 내용 변경 감지",invalid_evidence_hash:"저장된 근거 해시 형식 오류",normalized_missing_or_expired:"정규화 근거 누락 / 만료",raw_missing_or_expired:"원본 근거 누락 / 만료",provenance_mismatch:"근거 참조 불일치",unsupported_or_invalid_reference:"지원하지 않는 근거 참조",invalid_reference:"잘못된 참조"};
   const fmt=v=>v?new Date(v).toLocaleString("ko-KR",{timeZone:"Asia/Seoul"}):"미기록";
-  let current=null, caseId=query.get("case"), alertId=query.get("alert"), historyNext=null, generation=0, pending=null, saving=false;
+  let current=null, caseId=query.get("case"), alertId=query.get("alert"), historyNext=null, generation=0, loadSerial=0, pending=null, saving=false, accessRevoked=false, remoteSignature=null, live=null;
+  const graphDetails=new Map(), graphEvidences=[];
+  const graphCtrl=window.CloudSOCAttackGraph?.createController({
+    graphEl:$('attack-graph-canvas'),
+    inspectorEl:$('graph-node-inspector'),
+    timelineEl:$('attack-timeline'),
+    mitreEl:$('attack-mitre'),
+    searchEl:$('graph-search'),
+    legendEl:$('graph-legend'),
+    zoomInBtn:$('graph-zoom-in'),
+    zoomOutBtn:$('graph-zoom-out'),
+    fitBtn:$('graph-fit'),
+    relayoutBtn:$('graph-relayout'),
+  });
+  function syncGraph(){
+    graphCtrl?.update([...graphDetails.values()],graphEvidences);
+  }
+  function updateMetaStrip(c,alertCount){
+    if($('meta-status'))$('meta-status').textContent=c?states[c.status]||c.status:'미등록 경보';
+    if($('meta-owner'))$('meta-owner').textContent=c?c.owner||'미배정':'-';
+    if($('meta-org'))$('meta-org').textContent=c?c.organization||'-':'-';
+    if($('meta-alerts'))$('meta-alerts').textContent=alertCount!=null?alertCount+'건':'-';
+    const badge=$('case-priority-badge');
+    if(badge){
+      const p=c?.priority;
+      badge.hidden=!p;
+      if(p){badge.textContent=priorities[p]||p;badge.dataset.severity=['critical','high','medium','low'].includes(p)?p:'';}
+    }
+  }
   const back=new URLSearchParams(query.get("return")||"");
   const safeBack=new URLSearchParams();
   for(const [key,value]of back)if(["case_status","case_owner","case_priority","case_days","case_sort","case_page"].includes(key)&&value.length<40)safeBack.set(key,value);
@@ -45,12 +73,51 @@
       if(item.note)li.append(node("p",item.note));$("case-history").append(li);
     }
   }
+  function isAuthOrCaseScopeStatus(status,singleCase=false){return status===401||status===403||(singleCase&&status===404);}
+  function wipeCaseState(status,{fromLive=false}={}){
+    generation++;
+    loadSerial++;
+    accessRevoked=true;
+    if(!fromLive)live?.cancel?.();
+    current=null;historyNext=null;pending=null;remoteSignature=null;
+    graphDetails.clear();graphEvidences.length=0;
+    changes?.clear?.();
+    graphCtrl?.clear?.();
+    $('attack-graph-canvas')?.replaceChildren();
+    $('graph-node-inspector')?.replaceChildren();
+    $('attack-timeline')?.replaceChildren();
+    $('attack-mitre')?.replaceChildren();
+    if($('graph-search'))$('graph-search').value='';
+    if($('graph-legend'))$('graph-legend').textContent='실선: 동일 문서에서 확인된 직접 관계 · 점선: 동일 문맥 관계';
+    if($('case-title'))$('case-title').textContent='사건 조사';
+    if($('case-summary'))$('case-summary').textContent=status===401?'세션이 만료되었습니다.':status===403?'사건 조회 권한이 없습니다.':'사건을 조회할 수 없습니다.';
+    const badge=$('case-priority-badge');
+    if(badge){badge.hidden=true;badge.textContent='';badge.dataset.severity='';}
+    for(const id of ['meta-status','meta-owner','meta-org','meta-alerts'])if($(id))$(id).textContent='-';
+    const owner=$('work-owner');
+    if(owner){const none=node('option','미배정');none.value='';owner.replaceChildren(none);owner.value='';}
+    for(const key of ['status','priority','verdict'])if($('work-'+key))$('work-'+key).value='';
+    if($('work-note'))$('work-note').value='';
+    if($('case-link-id'))$('case-link-id').value='';
+    if($('create-title'))$('create-title').value='';
+    if($('case-work-panel'))$('case-work-panel').hidden=true;
+    if($('case-create-panel'))$('case-create-panel').hidden=true;
+    if($('case-history-panel'))$('case-history-panel').hidden=true;
+    $('case-alerts')?.replaceChildren();
+    $('case-history')?.replaceChildren();
+    if($('case-history-more'))$('case-history-more').disabled=true;
+    if($('investigation-status'))$('investigation-status').textContent=status===401?'세션 만료 · 화면 초기화':status===403?'조회 권한 없음 · 화면 초기화':'사건 접근 불가 · 화면 초기화';
+    error(status===401?'세션이 만료되었습니다. 이전 조직 사건 데이터를 보호하기 위해 화면을 초기화했습니다.':status===403?'사건 조회 권한이 없습니다. 이전 사건 데이터를 보호하기 위해 화면을 초기화했습니다.':'사건을 찾을 수 없거나 조회 권한·범위 밖입니다. 이전 사건 데이터를 보호하기 위해 화면을 초기화했습니다.');
+  }
+  const changes=window.CloudSOCLive.notice($('case-summary').parentElement,'추가 근거');
   async function alertCard(container,id,snapshot,version){
     const box=node("article");box.className="case-evidence";
     box.append(node("h3",snapshot?.title||id),node("p","경보 시각 (KST): "+fmt(snapshot?.timestamp)));
     const detail=node("div","경보 조회 중");box.append(detail);container.append(box);
     try{
       const data=await request("/api/alerts/detail?"+new URLSearchParams({id}));if(version!==generation)return;
+      graphDetails.set(id,{...data,id,alert:{...(snapshot||{}),...(data.alert||{}),id}});
+      syncGraph();
       const c=data.condition;detail.replaceChildren(node("p","규칙 "+(data.alert.rule||"미기록")),node("p","관측 로그 "+(c.event_count??"미기록")+"건"));
       window.CloudSOCMall.summary(detail,data);
       detail.append(node("p","조직 "+(data.alert.organization||"미기록")+" · 출발지 IP "+(data.alert.source_ip||"미관측")));
@@ -86,6 +153,7 @@
           try{
             const reply=await request("/api/alerts/detail?"+new URLSearchParams({id,evidence:String(i)}));if(version!==generation)return;
             const e=reply.evidence;result.replaceChildren(node("p",evidenceStates[e.state]||"근거 상태 미확인"));
+            graphEvidences.push({alertId:id,position:i,evidence:e});syncGraph();
             if(e.integrity)result.append(node('p',e.integrity==='normalized_hash_verified'?'정규화 내용 해시 일치 · 원본 내용 해시는 미검증':'과거 근거의 내용 해시는 미기록'));
             if(e.raw)result.append(node("p","원본 참조: "+e.raw.index+" / "+e.raw.id));
             if(e.normalized)result.append(node("p","정규화 참조: "+e.normalized.index+" / "+e.normalized.id));
@@ -93,7 +161,11 @@
             if(e.metadata)result.append(node("pre",JSON.stringify(e.metadata,null,2)));
             if(e.security)result.append(node("pre",JSON.stringify(e.security,null,2)));
             window.CloudSOCMall.evidence(result,e,i);
-          }catch(failure){result.textContent=failure.message;}finally{button.disabled=false;}
+          }catch(failure){
+            if(version!==generation)return;
+            if(failure.status===401||failure.status===403){wipeCaseState(failure.status);return;}
+            result.textContent=failure.message;
+          }finally{if(version===generation)button.disabled=false;}
         });evidenceBody.append(button,result);
       }
       navigation.replaceChildren();
@@ -102,39 +174,76 @@
         more.addEventListener('click',async()=>{more.disabled=true;try{
           const next=await request('/api/alerts/detail?'+new URLSearchParams({id,offset:String(page.next_offset)}));
           if(version===generation)evidencePage(next);
-        }catch(error){more.textContent=error.message;}finally{more.disabled=false;}});
+        }catch(failure){
+          if(version!==generation)return;
+          if(failure.status===401||failure.status===403){wipeCaseState(failure.status);return;}
+          more.textContent=failure.message;
+        }finally{if(version===generation)more.disabled=false;}});
       }
       }
       evidencePage(data);
-    }catch(failure){if(version===generation)detail.textContent=(failure.status===404?"경보가 누락/만료되었습니다. 위 요약은 연결 당시 저장된 기록입니다.":failure.message);}
+    }catch(failure){
+      if(version!==generation)return;
+      if(failure.status===401||failure.status===403){wipeCaseState(failure.status);return;}
+      detail.textContent=(failure.status===404?"경보가 누락/만료되었습니다. 위 요약은 연결 당시 저장된 기록입니다.":failure.message);
+    }
   }
   async function loadCase(){
-    const version=++generation;
+    const loadSeq=++loadSerial;
+    const startView=generation;
+    const hadCurrent=Boolean(current);
     $("investigation-status").textContent="사건 조회 중";$("investigation-error").hidden=true;
-    $("case-alerts").replaceChildren();$("case-history").replaceChildren();$("case-history-more").disabled=true;
-    $("case-work-panel").hidden=true;
+    if(!hadCurrent){
+      $("case-alerts").replaceChildren();$("case-history").replaceChildren();$("case-history-more").disabled=true;
+      $("case-work-panel").hidden=true;
+    }
     try{
-      const data=await request("/api/cases/"+encodeURIComponent(caseId));if(version!==generation)return;
+      const data=await request("/api/cases/"+encodeURIComponent(caseId));
+      if(loadSeq!==loadSerial||startView!==generation)return;
+      const viewVersion=++generation;
+      accessRevoked=false;changes.clear();
       current=data.case;$("case-title").textContent=current.title;
       $("case-summary").textContent="조직 "+current.organization+" · "+states[current.status]+" · "+verdicts[current.verdict];
+      updateMetaStrip(current,data.alerts.length);
+      graphDetails.clear();graphEvidences.length=0;
+      for(const row of data.alerts){graphDetails.set(row.id,{id:row.id,alert:{...(row.snapshot||{}),id:row.id},condition:{event_count:row.snapshot?.event_count}});}
+      syncGraph();
       const owner=$("work-owner");owner.replaceChildren();const none=node("option","미배정");none.value="";const me=node("option",data.actor);me.value=data.actor;owner.append(none,me);
       if(current.owner&&current.owner!==data.actor){const assigned=node("option",current.owner+" (현재 담당자)");assigned.value=current.owner;owner.append(assigned);}
       for(const key of ["status","owner","priority","verdict"])$("work-"+key).value=current[key]||"";
       $("case-work-panel").hidden=false;$("case-create-panel").hidden=true;$("case-history-panel").hidden=false;
+      $("case-alerts").replaceChildren();$("case-history").replaceChildren();
       history(data.history);historyNext=data.history_next;$("case-history-more").disabled=!historyNext;
+      remoteSignature=JSON.stringify([current.version,current.updated_at,data.alerts]);
       const rows=data.alerts.slice().sort((a,b)=>(a.snapshot.timestamp||"").localeCompare(b.snapshot.timestamp||""));
       // Limit concurrent ES requests: further alerts are opened explicitly, not prefetched.
       for(const row of rows){
         const box=node("section"),button=node("button",(row.snapshot.title||row.id)+" · "+fmt(row.snapshot.timestamp)+" · 경보 열기");button.type="button";
-        button.addEventListener("click",()=>{button.disabled=true;alertCard(box,row.id,row.snapshot,version);});box.append(button);$("case-alerts").append(box);
+        button.addEventListener("click",()=>{button.disabled=true;alertCard(box,row.id,row.snapshot,viewVersion);});box.append(button);$("case-alerts").append(box);
       }
       $("investigation-status").textContent="조회 완료";
-    }catch(failure){if(version===generation){current=null;error(failure.message);$("investigation-status").textContent="사건 조회 실패";}}
+    }catch(failure){
+      if(loadSeq!==loadSerial||startView!==generation)return;
+      if(isAuthOrCaseScopeStatus(failure.status,true)){wipeCaseState(failure.status);return;}
+      if(!hadCurrent)current=null;
+      error(hadCurrent?"사건 다시 불러오기 실패 · 읽던 내용과 작성 중인 입력은 유지됩니다.":failure.message);
+      $("investigation-status").textContent=hadCurrent?"조회 실패 · 기존 내용 유지":"사건 조회 실패";
+    }
   }
   async function save(body){
-    if(saving||!current)return;locked(true);$("investigation-error").hidden=true;
-    try{await mutate("/api/cases/"+caseId,"PATCH",{version:current.version,...body});if(Object.hasOwn(body,"note"))$("work-note").value="";$("case-link-id").value="";await loadCase();}
-    catch(failure){error(failure.message);}finally{locked(false);}
+    if(saving||!current)return;
+    const version=generation;
+    locked(true);$("investigation-error").hidden=true;
+    try{
+      await mutate("/api/cases/"+encodeURIComponent(caseId),"PATCH",{version:current.version,...body});
+      if(version!==generation)return;
+      if(Object.hasOwn(body,"note"))$("work-note").value="";$("case-link-id").value="";
+      await loadCase();
+    }catch(failure){
+      if(version!==generation)return;
+      if(isAuthOrCaseScopeStatus(failure.status,true)){wipeCaseState(failure.status);return;}
+      error(failure.message);
+    }finally{locked(false);}
   }
   $("case-work-form").addEventListener("submit",event=>{
     event.preventDefault();if(!current)return;
@@ -147,33 +256,80 @@
   $("case-reload").addEventListener("click",()=>{if(!saving)loadCase();});
   $("case-history-more").addEventListener("click",async()=>{
     if(!historyNext)return;const version=generation;$("case-history-more").disabled=true;
-    try{const data=await request("/api/cases/"+caseId+"?"+new URLSearchParams({before:historyNext}));if(version!==generation)return;history(data.history);historyNext=data.history_next;}
-    catch(failure){error(failure.message);}finally{if(version===generation)$("case-history-more").disabled=!historyNext;}
+    try{
+      const data=await request("/api/cases/"+encodeURIComponent(caseId)+"?"+new URLSearchParams({before:historyNext}));
+      if(version!==generation)return;
+      history(data.history);historyNext=data.history_next;
+    }catch(failure){
+      if(version!==generation)return;
+      if(isAuthOrCaseScopeStatus(failure.status,true)){wipeCaseState(failure.status);return;}
+      error(failure.message);
+    }finally{if(version===generation)$("case-history-more").disabled=!historyNext;}
   });
   $("case-create-form").addEventListener("submit",async event=>{
-    event.preventDefault();if(saving)return;locked(true);$("investigation-error").hidden=true;
-    try{const result=await mutate("/api/cases","POST",{title:$("create-title").value,priority:$("create-priority").value,alert_id:alertId});caseId=result.id;window.history.replaceState(null,"","workbench.html?"+new URLSearchParams({case:caseId,return:safeBack.toString(),return_page:returnPage}));await loadCase();}
-    catch(failure){error(failure.message);}finally{locked(false);}
+    event.preventDefault();if(saving)return;
+    const version=generation;
+    locked(true);$("investigation-error").hidden=true;
+    try{
+      const result=await mutate("/api/cases","POST",{title:$("create-title").value,priority:$("create-priority").value,alert_id:alertId});
+      if(version!==generation)return;
+      caseId=result.id;window.history.replaceState(null,"","workbench.html?"+new URLSearchParams({case:caseId,return:safeBack.toString(),return_page:returnPage}));
+      await loadCase();
+    }catch(failure){
+      if(version!==generation)return;
+      if(failure.status===401||failure.status===403){wipeCaseState(failure.status);return;}
+      error(failure.message);
+    }finally{locked(false);}
   });
   async function init(){
+    const version=generation;
     if(caseId){if(!/^[0-9a-f]{32}$/.test(caseId)){error("사건 ID를 확인하세요.");return;}await loadCase();return;}
     if(!alertId){$("investigation-status").textContent="선택한 사건이 없습니다. 사건 목록에서 선택하세요.";return;}
     try{
       const linked=await request("/api/case-link?"+new URLSearchParams({alert_id:alertId}));
+      if(version!==generation)return;
       if(linked.case_id){caseId=linked.case_id;await loadCase();return;}
       const data=await request("/api/alerts/detail?"+new URLSearchParams({id:alertId}));
+      if(version!==generation)return;
       $("create-title").value=(data.alert.title||data.alert.rule||"경보 조사").slice(0,160);$("case-create-panel").hidden=false;
       $("case-summary").textContent="아직 사건으로 등록하지 않은 경보입니다.";
       await alertCard($("case-alerts"),alertId,data.alert,generation);
-    }catch(failure){error(failure.message);}
+    }catch(failure){
+      if(version!==generation)return;
+      if(failure.status===401||failure.status===403){wipeCaseState(failure.status);return;}
+      error(failure.message);
+    }
   }
-  const changes=window.CloudSOCLive.notice($('case-summary').parentElement,'추가 근거');
-  let remoteSignature=null;
-  const live=window.CloudSOCLive.create({host:$('investigation-status').parentElement,interval:10000,enabled:()=>!saving&&!!(caseId||alertId),
-    load:signal=>request(caseId?'/api/cases/'+caseId:'/api/alerts/detail?'+new URLSearchParams({id:alertId}),{signal}),
-    apply:data=>{const signature=JSON.stringify(caseId?[data.case?.version,data.case?.updated_at,data.alerts]:[data.evidence_count,data.rule_version]);
+  live=window.CloudSOCLive.create({host:$('investigation-status').parentElement,interval:window.CloudSOCLive?.intervals?.attackGraph||5000,enabled:()=>!saving&&!accessRevoked&&!!(caseId||alertId),
+    load:async signal=>{
+      const version=generation;
+      const data=await request(caseId?'/api/cases/'+encodeURIComponent(caseId):'/api/alerts/detail?'+new URLSearchParams({id:alertId}),{signal});
+      return {version,data};
+    },
+    apply:({version,data})=>{
+      if(version!==generation)return;
+      if(accessRevoked||(caseId&&!current)){if(caseId){loadCase();}return;}
+      $('investigation-error').hidden=true;
+      if($('investigation-status').textContent==='조회 실패 · 기존 내용 유지')$('investigation-status').textContent='조회 완료';
+      const signature=JSON.stringify(caseId?[data.case?.version,data.case?.updated_at,data.alerts]:[data.evidence_count,data.rule_version]);
+      if(caseId&&Array.isArray(data.alerts)){
+        let graphChanged=false;
+        for(const row of data.alerts){
+          if(!graphDetails.has(row.id)){
+            graphDetails.set(row.id,{id:row.id,alert:{...(row.snapshot||{}),id:row.id},condition:{event_count:row.snapshot?.event_count}});
+            graphChanged=true;
+          }
+        }
+        if(graphChanged){updateMetaStrip(data.case||current,data.alerts.length);syncGraph();}
+      }
       if(remoteSignature!==null&&signature!==remoteSignature){changes.offer(0,()=>{const link=node('a','최신 내용 별도 창에서 보기');link.href=window.location.href;link.target='_blank';link.rel='noopener';$('investigation-status').replaceChildren(document.createTextNode('작성 중인 내용은 유지됩니다. '),link);});}
-      remoteSignature=signature;},onError:()=>error('변경 사항 조회 실패 · 읽던 내용과 작성 중인 입력은 유지됩니다.')});
-  window.addEventListener("pagehide",()=>{generation++;$("work-note").value="";$("case-alerts").replaceChildren();$("case-history").replaceChildren();});
-  init().then(()=>live.start());
+      remoteSignature=signature;},
+    onAuthLoss:status=>wipeCaseState(status,{fromLive:true}),
+    onError:failure=>{
+      if(failure?.status===401||failure?.status===403)return;
+      if(caseId&&failure?.status===404){wipeCaseState(404,{fromLive:true});return;}
+      error('변경 사항 조회 실패 · 읽던 내용과 작성 중인 입력은 유지됩니다.');
+    }});
+  window.addEventListener("pagehide",()=>{generation++;loadSerial++;pending=null;changes?.clear?.();graphDetails.clear();graphEvidences.length=0;graphCtrl?.dispose?.();if($("work-note"))$("work-note").value="";$("case-alerts")?.replaceChildren();$("case-history")?.replaceChildren();});
+  init().then(()=>{if(!accessRevoked)live.start();});
 })();

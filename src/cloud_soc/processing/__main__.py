@@ -4,6 +4,7 @@ import argparse
 from datetime import datetime, timezone
 from pathlib import Path
 import time
+from urllib.parse import urlsplit
 from elasticsearch import Elasticsearch
 from cloud_soc.aws.__main__ import endpoint, protected_key
 from cloud_soc.portal.agent_status import parse_time
@@ -26,6 +27,8 @@ def main(argv=None):
     parser.add_argument("--state", default="state/processing/checkpoint.sqlite")
     parser.add_argument("--priority", action="store_true",
                         help="Separate explicit state/receipt floor/status for recent intake; original backlog remains visible")
+    parser.add_argument("--fast-receipts", action="store_true",
+                        help="Local experiment: 2s receipt grace, 15-minute overlap; use separate explicit state")
     parser.add_argument("--run", action="store_true")
     parser.add_argument("--once", action="store_true")
     parser.add_argument("--es-url")
@@ -58,10 +61,15 @@ def main(argv=None):
                 raise ValueError()
             if Path(args.state).resolve() == Path('state/processing/checkpoint.sqlite').resolve():
                 raise ValueError('Site normalization requires separate explicit state')
+        if args.fast_receipts and (args.priority
+                or Path(args.state).resolve() == Path('state/processing/checkpoint.sqlite').resolve()):
+            raise ValueError('Fast receipts require a separate explicit state')
         if not args.run:
             print("Configuration valid. No network access. Detection requires a separate worker.")
             return 0
         url = endpoint(args.es_url)
+        if args.fast_receipts and urlsplit(url).hostname not in ('127.0.0.1', '::1', 'localhost'):
+            raise ValueError('Fast receipts require loopback HTTPS')
         key = protected_key(args.api_key_file)
         ca = Path(args.ca_file)
         if not ca.is_file():
@@ -73,7 +81,8 @@ def main(argv=None):
                 try:
                     result = run_once(client, state, args.start, max_pages=args.max_pages,
                                       ssh_v2_start=args.linux_ssh_v2_start, web_site_v2_start=args.web_site_v2_start, window_minutes=args.window_minutes,
-                                      status_id='normalizer-priority' if args.priority else 'normalizer')
+                                      status_id='normalizer-priority' if args.priority else 'normalizer',
+                                      **({'receipt_lag_seconds': 2} if args.fast_receipts else {}))
                     print("normalization_" + result["state"] + " checkpoint=" + result["checkpoint"], flush=True)
                 except Exception:
                     print("normalization_failed; checkpoint retained; inspect permissions and service status", flush=True)

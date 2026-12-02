@@ -183,10 +183,13 @@
   async function fetchJson(url, controller) {
     const timer = setTimeout(() => controller.abort(), 20000);
     try {
-      const response = await fetch(url, { credentials: "same-origin", cache: "no-store", signal: controller.signal, headers: { Accept: "application/json" } });
+      const doFetch = window.CloudSOCLive?.dedupFetch || fetch;
+      const response = await doFetch(url, { credentials: "same-origin", cache: "no-store", signal: controller.signal, headers: { Accept: "application/json" } });
       if (!response.ok) {
         const messages = { 400: "조회 조건이 올바르지 않습니다.", 401: "관리자 로그인이 필요합니다. 페이지를 다시 여세요.", 403: "조회 권한이 없습니다.", 404: "조회 API 또는 문서를 찾을 수 없습니다. 서버 배포와 문서 보존 상태를 확인하세요.", 410: "조회 스냅샷이 만료되었습니다. 새로고침하세요.", 413: "표시 한도를 초과했습니다. 페이지 크기나 기간을 줄이세요.", 503: "로그 조회를 사용할 수 없습니다. 서버 연결·조회 계정·매핑을 확인하세요." };
-        throw new Error(messages[response.status] || "서버의 로그 조회 요청이 실패했습니다.");
+        const err = new Error(messages[response.status] || "서버의 로그 조회 요청이 실패했습니다.");
+        err.status = response.status;
+        throw err;
       }
       try { return await response.json(); }
       catch { throw new Error("서버 응답을 읽을 수 없습니다. 중앙 서버 배포 상태를 확인하세요."); }
@@ -194,9 +197,12 @@
   }
   function render() {
     const current = pages[page];
+    const tableWrap = document.querySelector?.('.log-table-wrap');
+    const savedScroll = tableWrap ? tableWrap.scrollTop : 0;
     renderEnvironments(current.rows);
     $("#log-error").hidden = true;
     $("#log-rows").innerHTML = current.rows.map((row,index)=>rowMarkup(row,index,current.filters.time_basis)).join("");
+    if (tableWrap && savedScroll) tableWrap.scrollTop = savedScroll;
     $("#log-empty").hidden = current.rows.length !== 0;
     $("#log-result").textContent = `현재 페이지 ${current.rows.length}건 · 전체 건수 미집계`;
     $("#log-page-label").textContent = `${offset + page + 1} 페이지`;
@@ -229,12 +235,14 @@
   }
   const pendingRows=window.CloudSOCLive.notice($("#log-panel"),'새 로그');
   const followLabel=document.createElement('label'),follow=document.createElement('input');follow.type='checkbox';follow.id='log-follow';followLabel.append(follow,' 실시간 따라보기');$("#log-panel").prepend(followLabel);
-  const live=window.CloudSOCLive.create({host:$("#log-panel"),interval:10000,enabled:()=>!busy&&!!appliedValues&&JSON.stringify(values())===JSON.stringify(appliedValues),
+  const live=window.CloudSOCLive.create({host:$("#log-panel"),interval:window.CloudSOCLive?.intervals?.logs||3000,enabled:()=>!busy&&!!appliedValues&&JSON.stringify(values())===JSON.stringify(appliedValues),
     load:signal=>fetchJson(query(appliedValues).replace('/api/logs?','/api/logs/updates?'),{signal,abort(){}}),
     apply:(data,{manual})=>{if(!validPage(data))throw new Error('잘못된 로그 갱신 응답입니다.');
-      if(manual||page<0){refresh();return;}
+      if(manual||page<0){refresh();return {empty:data.rows.length===0};}
       const added=data.rows.filter(r=>!headRefs.includes(JSON.stringify(r.reference))).length;
-      if(added){if(follow.checked&&page===0&&!$("#log-detail-dialog").open){refresh();}else pendingRows.offer(added,()=>refresh());}},
+      if(added){if(follow.checked&&page===0&&!$("#log-detail-dialog").open){refresh();}else pendingRows.offer(added,()=>refresh());}
+      return {empty:(pages[page]?.rows?.length??data.rows.length)===0};},
+    onAuthLoss:status=>{pages=[];page=-1;offset=0;clearRows();$("#log-state-label").textContent=status===401?'세션 만료':'조회 권한 부족';$("#log-error").hidden=false;$("#log-error").textContent=status===401?'세션이 만료되었습니다. 이전 조직 로그를 보호하기 위해 화면을 초기화했습니다.':'로그 조회 권한이 없습니다.';},
     onError:error=>{$("#log-error").hidden=false;$("#log-error").textContent=error.message+' 마지막 조회 내용은 유지됩니다.';}});
   const detailLabels = { received_at: "서버 수신 시각", event_at: "로그 기준 시각", organization: "조직", agent_id: "수집기 ID", collector: "수집기", host_name: "수집 호스트", host_ips: "호스트 IP", os: "OS 분류", os_basis: "OS 분류 근거", os_name: "OS 이름", source_label: "소스 태그", channel: "채널", file_path: "파일 경로", dataset: "데이터셋", event_code: "이벤트 코드", provider: "이벤트 공급자", action: "원본 행위", user: "사용자", actor_id: "주체 ID / Windows SID", source_ip: "출발지 IP", destination_ip: "목적지 IP", transport: "전송 방식", protocol: "프로토콜", flow_final: "흐름 종료 보고" };
     Object.assign(detailLabels, {site_id: '사이트 ID', service_name: '서비스 이름', host_id: '수집 호스트 ID',collection_policy:'수집 정책',journal_unit:'Linux 서비스',journal_identifier:'Linux 로그 제공자'});
@@ -281,5 +289,12 @@
   $("#log-detail-dialog").addEventListener("cancel", () => { detailGeneration++; detailPending?.abort(); window.cloudSocSource?.close(); });
   window.addEventListener("pagehide", () => { generation++; pending?.abort(); clearDetail(); pages = []; page = -1; clearRows(); });
   window.addEventListener("pageshow", event => { if (event.persisted) refresh(); });
+  try {
+    const incoming = new URLSearchParams(window.location?.search || "");
+    for (const [param, id] of [["ip", "#log-ip"], ["host", "#log-host"], ["site", "#log-site"]]) {
+      const val = incoming.get(param);
+      if (val && val.length <= 253 && $(id)) $(id).value = val;
+    }
+  } catch {}
   refresh();
 })();

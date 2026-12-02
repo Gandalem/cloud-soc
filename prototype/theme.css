@@ -1,45 +1,688 @@
-/* Shared palette, loaded after page styles. */
-:root { --ui-bg:#f3f6fb; --ui-panel:#fff; --ui-soft:#edf3fc; --ui-hover:#e1ecfc; --ui-active:#e4eeff; --ui-border:#d6e0ed; --ui-text:#18304d; --ui-muted:#586d85; --ui-link:#245fbe; color-scheme:light; }
-:root[data-theme="dark"] { --ui-bg:#0d1623; --ui-panel:#172334; --ui-soft:#22334c; --ui-hover:#29425e; --ui-active:#254568; --ui-border:#34485f; --ui-text:#e6effb; --ui-muted:#b0c0d4; --ui-link:#91baff; color-scheme:dark; }
-:root .agents-page { --bg:var(--ui-bg); --panel:var(--ui-panel); --panel-raised:var(--ui-soft); --border:var(--ui-border); --text:var(--ui-text); --muted:var(--ui-muted); --blue:var(--ui-link); --light-bg:var(--ui-bg); --ink:var(--ui-text); --light-border:var(--ui-border); color:var(--ui-text); background:var(--ui-bg); }
-:root #app-shell .sidebar { background:var(--ui-panel); color:var(--ui-text); border-color:var(--ui-border); }
-:root #app-shell :is(.nav-group,.sidebar-footer,.sidebar-footer strong) { color:var(--ui-muted); border-color:var(--ui-border); }
-:root #app-shell .nav-item { color:var(--ui-text); background:transparent; }
-:root #app-shell .nav-item:is(:hover,:focus-visible) { background:var(--ui-hover); color:var(--ui-text); }
-:root #app-shell .nav-item.active { background:var(--ui-active); color:var(--ui-text); border-color:var(--ui-border); box-shadow:inset 3px 0 var(--ui-link); }
-:root #app-shell .nav-item.active:is(:hover,:focus-visible) { background:var(--ui-hover); color:var(--ui-text); }
-:root #app-shell .app-header button { color:#eff6ff; background:#20364d; border:1px solid #526c88; min-height:34px; padding:6px 10px; white-space:nowrap; }
-:root #app-shell .app-header button:hover { background:#304c6b; color:#fff; }
-:root #app-shell .shell-theme-toggle { margin-left:12px; font-size:12px; }
-:root .agents-page :is(input:not([type="checkbox"]):not([type="radio"]),select,textarea) { background:var(--ui-panel); color:var(--ui-text); border-color:var(--ui-border); }
-:root .agents-page :is(input,textarea)::placeholder { color:var(--ui-muted); }
-:root .agents-page :is(.log-detail-dialog,.agent-dialog,.usage-details,#ops-detail,#source-json,.light-card,.workbench-surface,.analysis-stages,.history-idle,.ops-evidence) { background:var(--ui-panel); color:var(--ui-text); border-color:var(--ui-border); }
-:root .agents-page :is(.log-query-summary,.log-sheet th,.package-table th,.case-panel th,.reason-table th,.agent-dialog footer) { background:var(--ui-soft); color:var(--ui-muted); border-color:var(--ui-border); }
-:root .agents-page :is(.log-sheet td,.package-table td,.case-panel td,.history-idle-table td,.case-history li,.reason-table td,#log-detail-fields dt,#log-detail-fields dd) { border-color:var(--ui-border); }
-:root .agents-page :is(.log-sheet tbody tr:nth-child(even),.server-strip,.status-explainer,.log-scope-note) { background:var(--ui-soft); }
-:root .agents-page :is(.log-sheet tbody tr:hover,.log-sheet tbody tr:focus-within) { background:var(--ui-hover); }
-:root .agents-page .package-table tr:hover td { background:var(--ui-hover); }
-:root .agents-page :is(.log-detail-dialog button,.case-panel button,.ops-alerts button,#ops-detail button) { background:var(--ui-soft); color:var(--ui-text); border-color:var(--ui-border); }
-:root .agents-page :is(.log-detail-dialog button,.case-panel button,.ops-alerts button,#ops-detail button):hover { background:var(--ui-hover); color:var(--ui-text); }
-:root .agents-page :is(.subheading,.inline-note,.scope-note,.field-note,.description-label,.breadcrumbs,.breadcrumbs strong,.empty-state,.empty-state p,.log-detail-footnote,#log-detail-fields dt,.source-panel p,.light-card p,.analysis-stages p,.history-row small,#history-count,.status-explainer p,.activity-stats small,.status-card p,.status-card dl dt) { color:var(--ui-muted); }
-:root .agents-page :is(.log-row-open,.package-table .file-name,.basis-label,#log-detail-state,.source-panel a,#ops-detail summary,.reason-value) { color:var(--ui-link); }
-:root .agents-page :is(.light-card h2,.reason-table td,.login-brand) { color:var(--ui-text); }
-:root[data-theme="dark"] .agents-page button:not(.primary-button):not(.danger-button):not(.dash-primary) { background:var(--ui-soft); color:var(--ui-text); border-color:var(--ui-border); }
-:root[data-theme="dark"] .agents-page button:not(.primary-button):not(.danger-button):not(.dash-primary):hover { background:var(--ui-hover); color:var(--ui-text); }
-:root[data-theme="dark"] .agents-page :is(.system-status,.key-confirm,#page-message,#history-message,#log-error) { background:#2c3040; color:#f0d49d; border-color:#78603c; }
-:root[data-theme="dark"] .agents-page .system-status[data-state="blocked"] { background:#442732; color:#ffc1c3; border-color:#98505b; }
-:root[data-theme="dark"] .agents-page :is(.error-text,.status-error,#case-error,#investigation-error,#ops-error,#log-error,#dashboard-error) { color:#ffa5b4; }
-:root[data-theme="dark"] .agents-page input[readonly] { background:var(--ui-soft) !important; color:var(--ui-muted) !important; }
-:root[data-theme="dark"] .agents-page :is(.os-tag,.key-state,.state-tag) { background:var(--ui-soft); color:var(--ui-text); }
-:root[data-theme="dark"] .agents-page :is(.key-state.active,.status-ok,.activity-state.recent) { color:#8fe0b1; }
-:root[data-theme="dark"] .agents-page :is(.key-state.revoked,.key-state.expired,.key-state.unavailable,.dash-severity.high,.dash-severity.critical) { background:#492a36; color:#ffb6c7; }
-:root[data-theme="dark"] .agents-page :is(.agent-dialog header,.agent-dialog footer,.case-evidence,.source-panel,.log-detail-footnote) { border-color:var(--ui-border); }
-@media(max-width:700px) {
-  :root #app-shell .shell-theme-toggle { margin-left:6px; padding:6px 8px; font-size:11px; }
-  :root #app-shell .workspace-label { font-size:12px; }
+/* Cloud SOC v1.0.0 Unified Premium SIEM Design System — loaded last on every portal page. */
+:root {
+  --ui-font-sans: "Pretendard Variable", "Pretendard", "SUIT", "Segoe UI", "Malgun Gothic", system-ui, -apple-system, sans-serif;
+  --ui-font-mono: "Cascadia Mono", "JetBrains Mono", Consolas, ui-monospace, monospace;
+
+  /* Core surfaces & typography (Light) */
+  --ui-bg: #eef2f7;
+  --ui-panel: #ffffff;
+  --ui-soft: #f7f9fc;
+  --ui-subtle: #e9eff7;
+  --ui-hover: #e5effd;
+  --ui-active: #dceaff;
+  --ui-border: #d5dfec;
+  --ui-border-strong: #b7c6da;
+  --ui-text: #0f172a;
+  --ui-text-secondary: #334155;
+  --ui-muted: #586b84;
+  --ui-link: #1d4ed8;
+  --ui-primary: #2563eb;
+  --ui-primary-hover: #1d4ed8;
+  --ui-danger: #dc2626;
+  --ui-danger-hover: #b91c1c;
+  --ui-shadow-sm: 0 1px 3px rgba(15, 23, 42, 0.06), 0 1px 2px rgba(15, 23, 42, 0.04);
+  --ui-shadow-md: 0 12px 32px rgba(15, 23, 42, 0.14);
+  --ui-header-bg: #081020;
+  --ui-header-border: #182640;
+  --ui-header-btn: #122038;
+  --ui-header-btn-hover: #1b2f52;
+  --ui-header-btn-border: #283f66;
+  --ui-sidebar-bg: #ffffff;
+  --ui-code-bg: #0a1222;
+  --ui-code-text: #dbeafe;
+
+  /* Semantic severity & status tokens (Light) */
+  --ui-crit-bg: #fee2e2; --ui-crit-fg: #991b1b; --ui-crit-border: #fca5a5; --ui-crit-dot: #ef4444;
+  --ui-high-bg: #ffedd5; --ui-high-fg: #9a3412; --ui-high-border: #fdba74; --ui-high-dot: #f97316;
+  --ui-med-bg: #fef3c7;  --ui-med-fg: #92400e;  --ui-med-border: #fcd34d;  --ui-med-dot: #eab308;
+  --ui-low-bg: #e0f2fe;  --ui-low-fg: #075985;  --ui-low-border: #7dd3fc;  --ui-low-dot: #0ea5e9;
+  --ui-ok-bg: #dcfce7;   --ui-ok-fg: #166534;   --ui-ok-border: #86efac;   --ui-ok-dot: #10b981;
+  --ui-warn-bg: #fef3c7; --ui-warn-fg: #92400e; --ui-warn-border: #fcd34d;
+  --ui-info-bg: #dbeafe; --ui-info-fg: #1e40af; --ui-info-border: #93c5fd;
+  --ui-neutral-bg: #edf1f7; --ui-neutral-fg: #475569; --ui-neutral-border: #cbd5e1;
+
+  /* Geometry */
+  --ui-radius-sm: 6px;
+  --ui-radius-md: 10px;
+  --ui-radius-lg: 14px;
+  --ui-radius-pill: 999px;
+
+  /* Legacy variable aliases so every module respects the active theme */
+  --border-color: var(--ui-border);
+  --surface: var(--ui-panel);
+  --surface-alt: var(--ui-soft);
+  --card-bg: var(--ui-panel);
+  --panel-bg: var(--ui-soft);
+  --input-bg: var(--ui-panel);
+  --text-muted: var(--ui-muted);
+
+  color-scheme: light;
 }
-@media(max-width:520px) {
-  :root #app-shell .brand { width:44px; padding:0 8px; gap:0; font-size:0; }
-  :root #app-shell .brand img { width:27px; height:27px; }
-  :root #app-shell .shell-toggle { margin-right:8px; padding:6px 8px; }
+
+/* Deep Navy Cyber SOC Dark Theme */
+:root[data-theme="dark"] {
+  --ui-bg: #070d19;
+  --ui-panel: #0e1729;
+  --ui-soft: #132038;
+  --ui-subtle: #1a2a47;
+  --ui-hover: #1b2d4d;
+  --ui-active: rgba(59, 130, 246, 0.16);
+  --ui-border: #1d2d4a;
+  --ui-border-strong: #2c4369;
+  --ui-text: #eaf1fb;
+  --ui-text-secondary: #c5d5eb;
+  --ui-muted: #849bb8;
+  --ui-link: #60a5fa;
+  --ui-primary: #2563eb;
+  --ui-primary-hover: #3b82f6;
+  --ui-danger: #e11d48;
+  --ui-danger-hover: #f43f5e;
+  --ui-shadow-sm: 0 2px 8px rgba(0, 0, 0, 0.36);
+  --ui-shadow-md: 0 18px 44px rgba(0, 0, 0, 0.62);
+  --ui-header-bg: #060b16;
+  --ui-header-border: #17253e;
+  --ui-header-btn: #101d34;
+  --ui-header-btn-hover: #1a2d4f;
+  --ui-header-btn-border: #263e66;
+  --ui-sidebar-bg: #0a1222;
+  --ui-code-bg: #060c18;
+  --ui-code-text: #d6e8ff;
+
+  /* Semantic severity & status tokens (Dark) */
+  --ui-crit-bg: rgba(244, 63, 94, 0.15); --ui-crit-fg: #fda4af; --ui-crit-border: rgba(244, 63, 94, 0.42); --ui-crit-dot: #f43f5e;
+  --ui-high-bg: rgba(249, 115, 22, 0.15); --ui-high-fg: #fdba74; --ui-high-border: rgba(249, 115, 22, 0.42); --ui-high-dot: #f97316;
+  --ui-med-bg: rgba(234, 179, 8, 0.14);  --ui-med-fg: #fde047;  --ui-med-border: rgba(234, 179, 8, 0.38);  --ui-med-dot: #eab308;
+  --ui-low-bg: rgba(56, 189, 248, 0.14); --ui-low-fg: #7dd3fc;  --ui-low-border: rgba(56, 189, 248, 0.38); --ui-low-dot: #38bdf8;
+  --ui-ok-bg: rgba(16, 185, 129, 0.14);  --ui-ok-fg: #6ee7b7;   --ui-ok-border: rgba(16, 185, 129, 0.38);  --ui-ok-dot: #10b981;
+  --ui-warn-bg: rgba(245, 158, 11, 0.14); --ui-warn-fg: #fcd34d; --ui-warn-border: rgba(245, 158, 11, 0.38);
+  --ui-info-bg: rgba(59, 130, 246, 0.15); --ui-info-fg: #93c5fd; --ui-info-border: rgba(59, 130, 246, 0.40);
+  --ui-neutral-bg: rgba(148, 163, 184, 0.12); --ui-neutral-fg: #a2b5cc; --ui-neutral-border: rgba(148, 163, 184, 0.28);
+
+  color-scheme: dark;
+}
+
+/* Global base & page surface mapping */
+:root .agents-page {
+  --bg: var(--ui-bg);
+  --panel: var(--ui-panel);
+  --panel-raised: var(--ui-soft);
+  --border: var(--ui-border);
+  --text: var(--ui-text);
+  --muted: var(--ui-muted);
+  --blue: var(--ui-link);
+  --light-bg: var(--ui-bg);
+  --ink: var(--ui-text);
+  --light-border: var(--ui-border);
+  font-family: var(--ui-font-sans);
+  color: var(--ui-text);
+  background: var(--ui-bg);
+  font-size: 13.5px;
+  line-height: 1.55;
+  -webkit-font-smoothing: antialiased;
+}
+
+:root .agents-page h1 {
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--ui-text);
+}
+
+:root .agents-page h2 {
+  font-size: 15px;
+  font-weight: 650;
+  color: var(--ui-text);
+}
+
+:root .agents-page h3 {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--ui-text);
+}
+
+:root .agents-page a {
+  color: var(--ui-link);
+}
+
+:root .agents-page a:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+:root .agents-page code,
+:root .agents-page pre,
+:root .agents-page .mono {
+  font-family: var(--ui-font-mono);
+}
+
+.soc-icon {
+  display: inline-block;
+  flex-shrink: 0;
+  vertical-align: middle;
+}
+
+/* Shared application header & collapsible sidebar shell */
+:root #app-shell .app-header {
+  background: var(--ui-header-bg);
+  border-bottom: 1px solid var(--ui-header-border);
+  color: #f8fafc;
+  gap: 8px;
+  padding-right: 16px;
+}
+
+:root #app-shell .app-header .brand {
+  color: #f8fafc;
+  text-decoration: none;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+  transition: width 160ms ease;
+}
+
+:root #app-shell .app-header .brand:hover {
+  color: #ffffff;
+  text-decoration: none;
+}
+
+:root #app-shell .app-header .workspace-label {
+  color: #cbd5e1;
+  font-weight: 500;
+  padding-left: 16px;
+  border-left: 1px solid var(--ui-header-border);
+}
+
+:root #app-shell .app-header .header-context {
+  color: #cbd5e1;
+  font-size: 12px;
+  margin-left: auto;
+  padding: 4px 10px;
+  border-radius: var(--ui-radius-pill);
+  background: rgba(148, 163, 184, 0.1);
+  border: 1px solid rgba(148, 163, 184, 0.18);
+  white-space: nowrap;
+}
+
+:root #app-shell .app-header button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: #e2e8f0;
+  background: var(--ui-header-btn);
+  border: 1px solid var(--ui-header-btn-border);
+  border-radius: var(--ui-radius-sm);
+  min-height: 32px;
+  padding: 5px 11px;
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+
+:root #app-shell .app-header button:hover {
+  background: var(--ui-header-btn-hover);
+  border-color: #3b82f6;
+  color: #ffffff;
+}
+
+:root #app-shell .app-header .shell-toggle {
+  display: none;
+}
+
+:root #app-shell .shell-theme-toggle {
+  margin-left: 8px;
+}
+
+:root #app-shell .sidebar {
+  background: var(--ui-sidebar-bg);
+  color: var(--ui-text);
+  border-right: 1px solid var(--ui-border);
+  transition: width 160ms ease;
+}
+
+:root #app-shell :is(.nav-group, .sidebar-footer, .sidebar-footer strong) {
+  color: var(--ui-muted);
+  border-color: var(--ui-border);
+}
+
+:root #app-shell .nav-group {
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  padding: 6px 10px;
+}
+
+:root #app-shell .nav-item {
+  color: var(--ui-text-secondary);
+  background: transparent;
+  border-radius: var(--ui-radius-sm);
+  font-size: 13px;
+  font-weight: 500;
+  text-decoration: none;
+  gap: 10px;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+:root #app-shell .nav-item .soc-icon {
+  opacity: 0.78;
+}
+
+:root #app-shell .nav-item:is(:hover, :focus-visible) {
+  background: var(--ui-hover);
+  color: var(--ui-text);
+  text-decoration: none;
+}
+
+:root #app-shell .nav-item:is(:hover, :focus-visible) .soc-icon {
+  opacity: 1;
+}
+
+:root #app-shell .nav-item.active {
+  background: var(--ui-active);
+  color: var(--ui-link);
+  border-color: transparent;
+  font-weight: 650;
+  box-shadow: inset 3px 0 0 var(--ui-link);
+}
+
+:root #app-shell .nav-item.active .soc-icon {
+  opacity: 1;
+  color: var(--ui-link);
+}
+
+:root #app-shell .nav-item.active:is(:hover, :focus-visible) {
+  background: var(--ui-active);
+  color: var(--ui-link);
+}
+
+/* Collapsible Desktop Sidebar State */
+body.sidebar-collapsed {
+  --sidebar-width: 68px !important;
+}
+
+body.sidebar-collapsed #app-shell .sidebar {
+  padding-inline: 8px;
+}
+
+body.sidebar-collapsed #app-shell .nav-group,
+body.sidebar-collapsed #app-shell .sidebar-footer strong,
+body.sidebar-collapsed #app-shell .nav-label {
+  display: none;
+}
+
+body.sidebar-collapsed #app-shell .nav-item {
+  justify-content: center;
+  padding: 10px 0;
+}
+
+body.sidebar-collapsed #app-shell .brand {
+  width: 68px;
+  padding-left: 19px;
+  font-size: 0;
+  gap: 0;
+}
+
+.shell-collapse-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+  margin-top: 8px;
+  padding: 6px 8px !important;
+  min-height: 32px !important;
+  font-size: 11.5px;
+  color: var(--ui-muted) !important;
+  background: var(--ui-soft) !important;
+  border: 1px solid var(--ui-border) !important;
+}
+
+.shell-collapse-btn:hover {
+  color: var(--ui-text) !important;
+  border-color: var(--ui-link) !important;
+}
+
+@media (max-width: 700px) {
+  .shell-collapse-btn { display: none !important; }
+}
+
+/* Unified panels, cards, dialogs & surfaces */
+:root .agents-page :is(.panel, .slack-panel, .dash-widget, .dash-toolbar, .dash-editor, .builder-panel, .notice-panel) {
+  background: var(--ui-panel);
+  color: var(--ui-text);
+  border: 1px solid var(--ui-border);
+  border-radius: var(--ui-radius-md);
+  box-shadow: var(--ui-shadow-sm);
+}
+
+:root .agents-page :is(.log-detail-dialog, .agent-dialog, .usage-details, #ops-detail, #source-json, .light-card, .workbench-surface, .analysis-stages, .history-idle, .ops-evidence, .rule-card, .device-key, .notice-dialog, .insight-dialog) {
+  background: var(--ui-panel);
+  color: var(--ui-text);
+  border-color: var(--ui-border);
+}
+
+:root .agents-page dialog {
+  border-radius: var(--ui-radius-lg);
+  box-shadow: var(--ui-shadow-md);
+}
+
+:root .agents-page dialog::backdrop {
+  background: rgba(3, 8, 18, 0.72);
+  backdrop-filter: blur(2px);
+}
+
+/* Unified inputs & controls */
+:root .agents-page :is(input:not([type="checkbox"]):not([type="radio"]):not([type="file"]), select, textarea) {
+  background: var(--ui-soft);
+  color: var(--ui-text);
+  border: 1px solid var(--ui-border-strong);
+  border-radius: var(--ui-radius-sm);
+  transition: border-color 120ms ease, box-shadow 120ms ease, background-color 120ms ease;
+}
+
+:root .agents-page :is(input:not([type="checkbox"]):not([type="radio"]):not([type="file"]), select, textarea):hover {
+  border-color: var(--ui-link);
+}
+
+:root .agents-page :is(input, textarea)::placeholder {
+  color: var(--ui-muted);
+}
+
+:root .agents-page input[readonly] {
+  background: var(--ui-soft) !important;
+  color: var(--ui-muted) !important;
+  border-color: var(--ui-border) !important;
+}
+
+:root .agents-page :is(button, a, input, select, textarea, summary, [tabindex]):focus-visible {
+  outline: 2px solid var(--ui-link);
+  outline-offset: 2px;
+}
+
+/* Unified button hierarchy */
+:root .agents-page :is(button, .button-link):not(.nav-item):not(.file-name):not(.log-row-open):not(.builder-title-move):not(.shell-theme-toggle):not(.shell-toggle) {
+  border-radius: var(--ui-radius-sm);
+  font-weight: 500;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease, transform 80ms ease;
+}
+
+:root .agents-page :is(button:not(.primary-button):not(.danger-button):not(.dash-primary):not(.file-name):not(.log-row-open):not(.builder-title-move):not(.shell-theme-toggle):not(.shell-toggle), .button-link:not(.primary-button):not(.danger-button)) {
+  background: var(--ui-soft);
+  color: var(--ui-text);
+  border: 1px solid var(--ui-border-strong);
+  text-decoration: none;
+}
+
+:root .agents-page :is(button:not(.primary-button):not(.danger-button):not(.dash-primary):not(.file-name):not(.log-row-open):not(.builder-title-move):not(.shell-theme-toggle):not(.shell-toggle), .button-link:not(.primary-button):not(.danger-button)):hover:not(:disabled) {
+  background: var(--ui-hover);
+  border-color: var(--ui-link);
+  color: var(--ui-text);
+  text-decoration: none;
+}
+
+:root .agents-page :is(.primary-button, .dash-primary, #slack-save, #rule-save, #rule-apply, #case-create-button) {
+  background: var(--ui-primary);
+  border: 1px solid var(--ui-primary);
+  color: #ffffff;
+  font-weight: 600;
+}
+
+:root .agents-page :is(.primary-button, .dash-primary, #slack-save, #rule-save, #rule-apply, #case-create-button):hover:not(:disabled) {
+  background: var(--ui-primary-hover);
+  border-color: var(--ui-primary-hover);
+  color: #ffffff;
+  text-decoration: none;
+}
+
+:root .agents-page :is(.danger-button, #rule-delete, #slack-delete) {
+  background: var(--ui-danger);
+  border: 1px solid var(--ui-danger);
+  color: #ffffff;
+  font-weight: 600;
+}
+
+:root .agents-page :is(.danger-button, #rule-delete, #slack-delete):hover:not(:disabled) {
+  background: var(--ui-danger-hover);
+  border-color: var(--ui-danger-hover);
+  color: #ffffff;
+}
+
+:root .agents-page .agent-dialog header button {
+  background: transparent;
+  border-color: transparent;
+  color: var(--ui-muted);
+}
+
+:root .agents-page .agent-dialog header button:hover {
+  background: var(--ui-hover);
+  border-color: transparent;
+  color: var(--ui-text);
+}
+
+/* Unified tables */
+:root .agents-page :is(.log-query-summary, .log-sheet th, .package-table th, .case-panel th, .ops-alerts th, #ops-runtime-rules th, .reason-table th, .log-workspace th, .agent-dialog footer) {
+  background: var(--ui-soft);
+  color: var(--ui-muted);
+  border-color: var(--ui-border);
+  font-weight: 600;
+  font-size: 12px;
+}
+
+:root .agents-page :is(.log-sheet td, .package-table td, .case-panel td, .ops-alerts td, #ops-runtime-rules td, .log-workspace td, .history-idle-table td, .case-history li, .reason-table td, #log-detail-fields dt, #log-detail-fields dd) {
+  border-color: var(--ui-border);
+}
+
+:root .agents-page :is(.log-sheet tbody tr:nth-child(even), .server-strip, .status-explainer, .log-scope-note, .rule-preview, .device-extension) {
+  background: var(--ui-soft);
+}
+
+:root .agents-page :is(.log-sheet tbody tr:hover, .log-sheet tbody tr:focus-within, .case-panel tbody tr:hover, .ops-alerts tbody tr:hover, .dashboard-page tbody tr:hover, .log-workspace tbody tr:hover) {
+  background: var(--ui-hover);
+}
+
+:root .agents-page .package-table tbody tr:hover td {
+  background: var(--ui-hover);
+}
+
+/* Typography & metadata colors */
+:root .agents-page :is(.subheading, .inline-note, .scope-note, .field-note, .description-label, .breadcrumbs, .breadcrumbs strong, .empty-state, .empty-state p, .log-detail-footnote, #log-detail-fields dt, .source-panel p, .light-card p, .analysis-stages p, .history-row small, #history-count, .status-explainer p, .activity-stats small, .status-card p, .status-card dl dt, #login-mode, .slack-breadcrumb, .device-help, .device-key-meta, #device-info dt) {
+  color: var(--ui-muted);
+}
+
+:root .agents-page :is(.log-row-open, .package-table .file-name, .basis-label, #log-detail-state, .source-panel a, #ops-detail summary, .reason-value, #query-state) {
+  color: var(--ui-link);
+}
+
+:root .agents-page :is(.light-card h2, .reason-table td, .login-brand) {
+  color: var(--ui-text);
+}
+
+/* Unified semantic badges & severity chips */
+:root .agents-page .dash-severity,
+:root .agents-page .device-state-chip,
+:root .agents-page .activity-badge,
+:root .agents-page .key-state,
+:root .agents-page .os-tag,
+:root .agents-page .notice-state,
+:root .agents-page .soc-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: var(--ui-radius-pill);
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.4;
+  white-space: nowrap;
+  border: 1px solid var(--ui-neutral-border);
+  background: var(--ui-neutral-bg);
+  color: var(--ui-neutral-fg);
+}
+
+:root .agents-page .dash-severity.critical,
+:root .agents-page :is(.soc-badge, td)[data-severity="critical"] {
+  background: var(--ui-crit-bg);
+  color: var(--ui-crit-fg);
+  border-color: var(--ui-crit-border);
+}
+
+:root .agents-page .dash-severity.high,
+:root .agents-page :is(.soc-badge, td)[data-severity="high"] {
+  background: var(--ui-high-bg);
+  color: var(--ui-high-fg);
+  border-color: var(--ui-high-border);
+}
+
+:root .agents-page .dash-severity.medium,
+:root .agents-page :is(.soc-badge, td)[data-severity="medium"] {
+  background: var(--ui-med-bg);
+  color: var(--ui-med-fg);
+  border-color: var(--ui-med-border);
+}
+
+:root .agents-page .dash-severity.low,
+:root .agents-page :is(.soc-badge, td)[data-severity="low"] {
+  background: var(--ui-low-bg);
+  color: var(--ui-low-fg);
+  border-color: var(--ui-low-border);
+}
+
+:root .agents-page .key-state.active,
+:root .agents-page .activity-badge.recent,
+:root .agents-page .device-state-chip[data-tone="ok"],
+:root .agents-page .notice-card[data-state="confirmed"] .notice-state {
+  background: var(--ui-ok-bg);
+  color: var(--ui-ok-fg);
+  border-color: var(--ui-ok-border);
+}
+
+:root .agents-page .activity-badge.delayed,
+:root .agents-page .device-state-chip[data-tone="attention"],
+:root .agents-page .notice-card[data-state="verifying"] .notice-state,
+:root .agents-page .notice-card[data-state="initial"] .notice-state {
+  background: var(--ui-warn-bg);
+  color: var(--ui-warn-fg);
+  border-color: var(--ui-warn-border);
+}
+
+:root .agents-page .key-state.revoked,
+:root .agents-page .key-state.expired,
+:root .agents-page .key-state.unavailable,
+:root .agents-page .notice-card[data-state="corrected"] .notice-state,
+:root .agents-page .notice-card[data-state="delayed"] .notice-state {
+  background: var(--ui-crit-bg);
+  color: var(--ui-crit-fg);
+  border-color: var(--ui-crit-border);
+}
+
+:root .agents-page .device-state-chip[data-tone="ended"],
+:root .agents-page .activity-badge.silent,
+:root .agents-page .activity-badge.unknown {
+  background: var(--ui-neutral-bg);
+  color: var(--ui-neutral-fg);
+  border-color: var(--ui-neutral-border);
+}
+
+:root .agents-page .device-state-chip[data-tone="neutral"] {
+  background: var(--ui-info-bg);
+  color: var(--ui-info-fg);
+  border-color: var(--ui-info-border);
+}
+
+:root .agents-page .os-tag {
+  width: auto;
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-info-bg);
+  color: var(--ui-info-fg);
+  border-color: var(--ui-info-border);
+}
+
+:root .agents-page .os-tag.ubuntu {
+  background: var(--ui-high-bg);
+  color: var(--ui-high-fg);
+  border-color: var(--ui-high-border);
+}
+
+:root .agents-page .status-ok { color: var(--ui-ok-fg); font-weight: 600; }
+:root .agents-page .status-error { color: var(--ui-crit-fg); font-weight: 600; }
+
+/* Semantic banners, alerts & warnings */
+:root .agents-page .system-status {
+  background: var(--ui-info-bg);
+  color: var(--ui-info-fg);
+  border: 1px solid var(--ui-info-border);
+  border-left: 4px solid var(--ui-link);
+  border-radius: var(--ui-radius-md);
+}
+
+:root .agents-page .system-status p { color: inherit; }
+
+:root .agents-page .system-status[data-state="blocked"] {
+  background: var(--ui-crit-bg);
+  color: var(--ui-crit-fg);
+  border-color: var(--ui-crit-border);
+  border-left-color: var(--ui-danger);
+}
+
+:root .agents-page .system-status[data-state="delayed"],
+:root .agents-page .system-status[data-state="warning"],
+:root .agents-page .system-status[data-state="catching_up"] {
+  background: var(--ui-warn-bg);
+  color: var(--ui-warn-fg);
+  border-color: var(--ui-warn-border);
+  border-left-color: #d97706;
+}
+
+:root .agents-page .system-status[data-state="observed"] {
+  background: var(--ui-ok-bg);
+  color: var(--ui-ok-fg);
+  border-color: var(--ui-ok-border);
+  border-left-color: #10b981;
+}
+
+:root .agents-page :is(#page-message, #status-error, .status-warning, #log-error, .key-confirm, #device-end-confirm, .device-state-note) {
+  background: var(--ui-warn-bg);
+  color: var(--ui-warn-fg);
+  border: 1px solid var(--ui-warn-border);
+  border-radius: var(--ui-radius-sm);
+}
+
+:root .agents-page :is(#log-error, #status-error) {
+  background: var(--ui-crit-bg);
+  color: var(--ui-crit-fg);
+  border-color: var(--ui-crit-border);
+}
+
+:root .agents-page :is(.error-text, #case-error, #investigation-error, #ops-error, #dashboard-error, #slack-result[data-error="true"]) {
+  color: var(--ui-crit-fg);
+  font-weight: 500;
+}
+
+:root .agents-page #history-message {
+  background: var(--ui-info-bg);
+  color: var(--ui-info-fg);
+  border: 1px solid var(--ui-info-border);
+  border-radius: var(--ui-radius-sm);
+}
+
+:root .agents-page :is(.agent-dialog header, .agent-dialog footer, .case-evidence, .source-panel, .log-detail-footnote) {
+  border-color: var(--ui-border);
+}
+
+/* Responsive header tweaks */
+@media (max-width: 700px) {
+  :root #app-shell .app-header { gap: 6px; padding-right: 10px; }
+  :root #app-shell .app-header .shell-toggle { display: inline-flex; }
+  :root #app-shell .shell-theme-toggle { margin-left: 4px; padding: 5px 8px; font-size: 11.5px; }
+  :root #app-shell .app-header button { padding: 5px 8px; font-size: 11.5px; }
+  :root #app-shell .workspace-label { font-size: 12px; padding-left: 10px; }
+}
+
+@media (max-width: 520px) {
+  :root #app-shell .brand { width: auto; padding: 0 8px 0 10px; gap: 0; font-size: 0; }
+  :root #app-shell .brand img { width: 26px; height: 26px; }
+  :root #app-shell .shell-toggle { margin-right: 0; padding: 5px 9px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * { transition-duration: 0.01ms !important; animation-duration: 0.01ms !important; }
 }

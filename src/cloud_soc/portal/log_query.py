@@ -100,6 +100,32 @@ def unavailable():
     return LogQueryError("logs_unavailable", 503, "로그를 조회하지 못했습니다. 서버 연결·조회 권한·필드 매핑을 확인하세요.")
 
 
+def response_body(response):
+    """Accept the elasticsearch-py ObjectApiResponse wrapper as well as plain mappings."""
+    return getattr(response, "body", response)
+
+
+def fetch_document(client, reference, fields):
+    """Read one exact document; the source allowlist travels in the POST _mget body.
+
+    A GET with a long source_includes query can exceed Elasticsearch's HTTP line limit.
+    """
+    index, identifier = reference["index"], reference["id"]
+    response = response_body(client.mget(index=index, docs=[{"_id": identifier, "_source": list(fields)}]))
+    documents = response.get("docs") if isinstance(response, dict) else None
+    if not isinstance(documents, list) or len(documents) != 1 or not isinstance(documents[0], dict):
+        raise unavailable()
+    hit = documents[0]
+    # Item errors and any substituted index/id are upstream failures, never a document.
+    if "error" in hit or hit.get("_index") != index or hit.get("_id") != identifier:
+        raise unavailable()
+    if hit.get("found") is False:
+        raise NotFoundError("missing", {}, {})
+    if hit.get("found") is not True:
+        raise unavailable()
+    return hit
+
+
 def bounded_json(value, limit=MAX_RESPONSE_BYTES):
     encoded = json.dumps(value, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode("utf-8")
     if len(encoded) > limit:
@@ -259,8 +285,8 @@ class LogReader:
     def indices(self, name):
         if self.lab_scope and name != self.allowed_indices and name not in self.allowed_indices:
             return []
-        resolved = self.client.indices.resolve_index(name=name, expand_wildcards="open",
-                                                     allow_no_indices=True, ignore_unavailable=True)
+        resolved = response_body(self.client.indices.resolve_index(name=name, expand_wildcards="open",
+                                                                   allow_no_indices=True, ignore_unavailable=True))
         names = [entry["name"] for entry in resolved["indices"]]
         for index in names:
             document_reference(index, "validation")
@@ -422,8 +448,7 @@ class LogReader:
         try:
             if self.indices(reference["index"]) != [reference["index"]]:
                 raise LogQueryError("log_not_found", 404, "문서를 찾을 수 없습니다. 삭제되었거나 보존 기간이 지났을 수 있습니다.")
-            hit = self.client.get(index=reference["index"], id=reference["id"],
-                                  source_includes=list(SOURCE_FIELDS) + list(DETAIL_FIELDS))
+            hit = fetch_document(self.client, reference, list(SOURCE_FIELDS) + list(DETAIL_FIELDS))
             if hit["_index"] != reference["index"] or hit["_id"] != reference["id"]:
                 raise unavailable()
             if self.organizations is not None and project_list_hit(hit)["organization"] not in self.organizations:

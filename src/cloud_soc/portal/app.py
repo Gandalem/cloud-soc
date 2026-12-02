@@ -15,7 +15,7 @@ import threading
 from urllib.parse import urlsplit
 
 from elasticsearch import Elasticsearch
-from flask import Flask, abort, g, jsonify, redirect, request, send_file, send_from_directory
+from flask import Flask, abort, g, jsonify, redirect, render_template_string, request, send_file, send_from_directory
 
 from cloud_soc.portal.packages import PackageStore, validate_endpoint
 from cloud_soc.portal.agent_status import decode_cursor, snapshot
@@ -41,6 +41,9 @@ from cloud_soc.portal.agent_status import parse_time as datetime_from_iso
 from cloud_soc.portal.origins import additional_origins
 
 PROJECT = Path(__file__).resolve().parents[3]
+LOG_VISUAL_ASSETS = {"soc-visuals.js", "vendor/lucide.min.js"}
+DASHBOARD_VISUAL_ASSETS = {"attack-graph.js", "vendor/cytoscape.min.js", "vendor/echarts.min.js",
+                           "vendor/gridstack-all.js", "vendor/gridstack.min.css"}
 
 
 def settings_from_environment():
@@ -550,10 +553,12 @@ def create_app(settings=None, *, issuer=None, monitor=None):
         if principal.role != "admin":
             log_routes = {"logs", "log_updates", "log_detail", "log_access", "log_source", "auth_me", "logout", "auth_asset"}
             log_assets = {"live-refresh.js", "live-refresh.css", "logs.html", "logs.js", "logs.css", "source-view.js", "auth-client.js", "styles.css", "agents.css", "shell.js", "shell.css", "assets/mark.svg"}
+            log_assets |= LOG_VISUAL_ASSETS
             if sessions:
                 # Session RBAC permits case writes only for analysts; all case data is tenant-scoped.
                 log_routes |= {"index", "case_list", "case_link", "case_detail", "case_create", "case_update", "dashboard_get", "dashboard_save", "dashboards_get", "dashboards_write"}
                 log_assets |= {"assets/world-countries-110m.json"}
+                log_assets |= DASHBOARD_VISUAL_ASSETS
                 log_assets |= {"index.html", "dashboard.html", "dashboard.js", "dashboard.css", "dashboard-builder.js", "dashboard-widgets.js", "dashboard-insights.js", "dashboard-insight-metrics.js", "dashboard-insights.css", "dashboard-builder.css", "alert-notices.js", "alert-notices.css", "operations.html", "operations.js", "operations.css", "cases.html", "cases.js", "cases.css", "workbench.html", "investigation.js", "mall-alerts.js"}
                 if principal.organizations:
                     log_routes |= {"operations_summary", "operations_status", "alert_detail", "alert_site_context", "notice_list", "notice_detail", "insight_data"}
@@ -567,6 +572,8 @@ def create_app(settings=None, *, issuer=None, monitor=None):
         response.headers["Referrer-Policy"] = "no-referrer"
         response.headers["X-Frame-Options"] = "DENY"
         styles = "'self'"
+        if g.get("gridstack_nonce"):
+            styles += f" 'nonce-{g.gridstack_nonce}'"
         response.headers["Content-Security-Policy"] = f"default-src 'self'; script-src 'self'; style-src {styles}; connect-src 'self'; img-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
         return response
 
@@ -1197,8 +1204,12 @@ def create_app(settings=None, *, issuer=None, monitor=None):
                    "agent-status.html", "agent-status.js", "agent-status.css",
                    "collection-health.html", "collection-health.js",
                    "index.html", "dashboard.html", "dashboard.js", "dashboard.css", "dashboard-builder.js", "dashboard-widgets.js", "dashboard-insights.js", "dashboard-insight-metrics.js", "dashboard-insights.css", "dashboard-builder.css", "alert-notices.js", "alert-notices.css", "operations.html", "operations.js", "operations.css", "cases.html", "cases.js", "cases.css", "investigation.js", "mall-alerts.js", "app.js", "demo-data.js", "workbench.html", "logs.html", "logs.js", "logs-data.js", "logs.css", "source-view.js"}
-        if filename not in allowed:
+        if filename not in allowed and filename not in LOG_VISUAL_ASSETS and filename not in DASHBOARD_VISUAL_ASSETS:
             abort(404)
+        if filename == "dashboard.html":
+            g.gridstack_nonce = secrets.token_urlsafe(32)
+            page = (PROJECT / "prototype" / "dashboard.html").read_text(encoding="utf-8")
+            return render_template_string(page, gridstack_nonce=g.gridstack_nonce)
         return send_from_directory(PROJECT / "prototype", filename)
 
     return app

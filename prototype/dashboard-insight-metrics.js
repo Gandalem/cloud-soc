@@ -21,7 +21,16 @@
   const map=h.N('div',undefined,'insight-map'),detail=h.N('div');box.append(map,detail);
   const counts=new Map((data.countries||[]).map(r=>[r.country,r.count]));
   async function drill(code){detail.replaceChildren();h.text(detail,code+' 접근 기록 조회 중');try{const reply=await h.request('/api/dashboard-data/geo?'+new URLSearchParams({...data.filters,country:code}));detail.replaceChildren();h.text(detail,code+' 접근 '+(counts.get(code)||0)+'건 · 최근 '+reply.rows.length+'건 표시');h.list(detail,['시각','출발지','원본'],reply.rows.map(r=>[h.when(r.received_at),r.source_ip||r.interpretation?.fields?.source_ip,h.button('상세',()=>raw(h,r.reference))]));}catch(error){h.text(detail,error.message);}}
-  fetch('assets/world-countries-110m.json',{cache:'force-cache'}).then(r=>{if(!r.ok)throw new Error();return r.json();}).then(shapes=>{
+  if(window.CloudSOCVisuals?.renderWorldMap&&window.echarts){
+   const echartBox=h.N('div',undefined,'soc-world-map-box');
+   echartBox.dataset.liveKey='insight-geo-'+(w.id||'map');
+   echartBox.setAttribute('data-live-preserve','canvas');
+   echartBox.setAttribute('role','img');echartBox.setAttribute('aria-label','국가별 관측 접속 분포. 접속 상대의 추정 위치입니다.');
+   map.append(echartBox);
+   window.CloudSOCVisuals.renderWorldMap(echartBox,data,{onSelectCountry:code=>drill(code)}).then(ok=>{
+    if(ok)h.text(map,'국가 경계: Natural Earth · 접속 위치는 추정이며 사람의 위치나 국적을 뜻하지 않습니다.');
+   });
+  }else fetch('assets/world-countries-110m.json',{cache:'force-cache'}).then(r=>{if(!r.ok)throw new Error();return r.json();}).then(shapes=>{
    const svg=document.createElementNS(SVG,'svg');svg.setAttribute('viewBox','0 0 720 360');svg.setAttribute('role','img');svg.setAttribute('aria-label','국가별 관측 접속 분포. 접속 상대의 추정 위치입니다.');
    const max=Math.max(1,...counts.values());
    for(const feature of shapes.features){const code=feature.properties.code,count=counts.get(code)||0,group=document.createElementNS(SVG,'g');
